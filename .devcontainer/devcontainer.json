@@ -1,0 +1,13 @@
+{
+  "name": "Ratan OS VM",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {},
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "forwardPorts": [6080],
+  "portsAttributes": {
+    "6080": {
+      "label": "Ratan OS Desktop",
+      "onAutoForward": "notify"
+    }
+  }
+}
