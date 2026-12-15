@@ -26,3 +26,5 @@ vmctl start ratansec
 ```
 
 > ⚠️ **Authorized testing only.** Operate security tools exclusively against labs, CTFs, owned systems, or written-authorized targets.
+
+Maintained by **[Ratan Kumar Patel](https://ratan-patel.github.io/)** — Ethical Hacker, AI Red Team Lead & Dark Web Researcher (CEH v12 · Swastik Equator).
