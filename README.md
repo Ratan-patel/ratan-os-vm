@@ -4,13 +4,13 @@ Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launch
 
 ## Features (v2.0)
 
-- **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `logs`
+- **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `doctor`, `snapshot`, `verify`, `ssh`, `logs`
 - **Auto-accelerated QEMU** — detects `/dev/kvm` automatically and falls back cleanly to `tcg`
 - **Dual boot modes**:
   - `vmctl start alpine` — fast ~60 MB Alpine Linux v3.21 boot via official CDN
   - `vmctl start ratansec` — downloads & boots the official RatanSec OS `qcow2` release image
   - `vmctl start iso /path/to/image.iso` — boots any verified local/reconstructed Ratan OS ISO
-- **Pre-wired port forwarding** — noVNC desktop (`6080`), RatanSec Cockpit (`8000`), and VM SSH (`2222`)
+- **Pre-wired & configurable port forwarding** — noVNC desktop (`RATAN_NOVNC_PORT=6080`), RatanSec Cockpit (`RATAN_COCKPIT_PORT=8000`), and VM SSH (`RATAN_SSH_PORT=2222`)
 
 ## Quick Start
 

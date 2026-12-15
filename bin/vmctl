@@ -10,6 +10,9 @@ ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-v
 RATANSEC_QCOW2_URL="https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/ratansec-os-image-v1.0.0/ratansec-os-1.0.0-amd64.qcow2"
 RATAN_LITE_TAG="v1.1.0"
 
+SSH_PORT="${RATAN_SSH_PORT:-2222}"
+COCKPIT_PORT="${RATAN_COCKPIT_PORT:-8000}"
+NOVNC_PORT="${RATAN_NOVNC_PORT:-6080}"
 mkdir -p "${VM_DIR}"
 
 detect_accel() {
@@ -72,7 +75,7 @@ cmd_start() {
   fi
 
   local qemu_args=(-M pc -accel "$accel" -m "$ram" -smp "$cpus" -vga std -vnc :0 -daemonize -pidfile "${PID_FILE}" -D "${LOG_FILE}")
-  qemu_args+=(-netdev "user,id=net0,hostfwd=tcp::2222-:22,hostfwd=tcp::8000-:8000" -device "virtio-net-pci,netdev=net0")
+  qemu_args+=(-netdev "user,id=net0,hostfwd=tcp::${SSH_PORT}-:22,hostfwd=tcp::${COCKPIT_PORT}-:8000" -device "virtio-net-pci,netdev=net0")
 
   case "$mode" in
     alpine)
@@ -102,8 +105,8 @@ cmd_start() {
   qemu-system-x86_64 "${qemu_args[@]}"
 
   if ! is_running "${NOVNC_PID}"; then
-    websockify -D --web=/usr/share/novnc/ 6080 localhost:5900 >/dev/null 2>&1 || true
-    pgrep -f "websockify.*6080" | head -n 1 > "${NOVNC_PID}" || true
+    websockify -D --web=/usr/share/novnc/ "${NOVNC_PORT}" localhost:5900 >/dev/null 2>&1 || true
+    pgrep -f "websockify.*${NOVNC_PORT}" | head -n 1 > "${NOVNC_PID}" || true
   fi
   cmd_status
 }
@@ -125,12 +128,55 @@ cmd_status() {
     echo "QEMU   : stopped"
   fi
   if is_running "${NOVNC_PID}"; then
-    echo "noVNC  : http://localhost:6080/vnc.html"
+    echo "noVNC  : http://localhost:${NOVNC_PORT}/vnc.html"
   else
     echo "noVNC  : stopped"
   fi
-  echo "SSH    : ssh -p 2222 root@localhost (once SSH enabled inside VM)"
-  echo "Cockpit: http://localhost:8000 (when RatanSec OS cockpit is active)"
+  echo "SSH    : ssh -p ${SSH_PORT} root@localhost (once SSH enabled inside VM)"
+  echo "Cockpit: http://localhost:${COCKPIT_PORT} (when RatanSec OS cockpit is active)"
+}
+
+cmd_doctor() {
+  echo "vmctl host check:"
+  for tool in qemu-system-x86_64 qemu-img websockify curl ssh; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      echo "  [OK] $tool"
+    else
+      echo "  [MISSING] $tool"
+    fi
+  done
+  echo "  [ACCEL] $(detect_accel)"
+  echo "  [DISK]  ${DISK_IMG} ($( [[ -f "${DISK_IMG}" ]] && echo exists || echo "not created yet" ))"
+}
+
+cmd_snapshot() {
+  ensure_disk
+  local sub="${1:-list}"
+  local name="${2:-baseline}"
+  case "$sub" in
+    list) qemu-img snapshot -l "${DISK_IMG}" ;;
+    create) qemu-img snapshot -c "$name" "${DISK_IMG}" && echo "Snapshot created: $name" ;;
+    restore) qemu-img snapshot -a "$name" "${DISK_IMG}" && echo "Snapshot restored: $name" ;;
+    delete) qemu-img snapshot -d "$name" "${DISK_IMG}" && echo "Snapshot deleted: $name" ;;
+    *) echo "Usage: vmctl snapshot <list|create|restore|delete> [name]" >&2; exit 1 ;;
+  esac
+}
+
+cmd_verify() {
+  local target="${1:-}"
+  local expected="${2:-}"
+  [[ -f "$target" ]] || { echo "File not found: $target" >&2; exit 2; }
+  local actual
+  actual="$(sha256sum "$target" | awk '{print $1}')"
+  echo "SHA-256: $actual  $target"
+  if [[ -n "$expected" && "$actual" != "$expected" ]]; then
+    echo "CHECKSUM MISMATCH! expected=$expected" >&2
+    exit 3
+  fi
+}
+
+cmd_ssh() {
+  exec ssh -o StrictHostKeyChecking=no -p "${SSH_PORT}" root@localhost "$@"
 }
 
 cmd_logs() {
@@ -149,14 +195,21 @@ Usage:
   vmctl start [alpine|ratansec|iso <path>]  Boot cloud VM + noVNC (port 6080)
   vmctl stop                                Stop QEMU & websockify
   vmctl status                              Show VM, noVNC, SSH & port status
+  vmctl doctor                              Check QEMU, KVM/TCG, websockify & disk
+  vmctl snapshot <list|create|restore|delete> [name]  Manage qcow2 snapshots
+  vmctl verify <file> [expected-sha256]     Verify ISO/qcow2 SHA-256 checksum
+  vmctl ssh [cmd...]                        Connect over forwarded SSH port
   vmctl logs                                Tail QEMU logs
   vmctl help                                Show help
 
 Environment:
-  RATAN_VM_DIR   Working directory (default: /tmp/ratan-vm)
-  RATAN_VM_RAM   QEMU memory (default: 2048M)
-  RATAN_VM_CPUS  QEMU vCPUs (default: 2)
-  QEMU_ACCEL     Force kvm or tcg (default: auto-detect /dev/kvm)
+  RATAN_VM_DIR     Working directory (default: /tmp/ratan-vm)
+  RATAN_VM_RAM     QEMU memory (default: 2048M)
+  RATAN_VM_CPUS    QEMU vCPUs (default: 2)
+  RATAN_SSH_PORT   Forwarded SSH port (default: 2222)
+  RATAN_NOVNC_PORT noVNC HTTP port (default: 6080)
+  RATAN_COCKPIT_PORT RatanSec Cockpit port (default: 8000)
+  QEMU_ACCEL       Force kvm or tcg (default: auto-detect /dev/kvm)
 EOF
 }
 
@@ -164,6 +217,10 @@ case "${1:-help}" in
   start) shift; cmd_start "$@" ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
+  doctor) cmd_doctor ;;
+  snapshot) shift; cmd_snapshot "$@" ;;
+  verify) shift; cmd_verify "$@" ;;
+  ssh) shift; cmd_ssh "$@" ;;
   logs) cmd_logs ;;
   help|-h|--help) usage ;;
   *) usage >&2; exit 1 ;;
