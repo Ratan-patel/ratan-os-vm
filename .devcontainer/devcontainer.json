@@ -1,13 +1,21 @@
 {
-  "name": "Ratan OS VM",
+  "name": "Ratan OS Cloud VM",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
   "features": {},
   "postCreateCommand": "bash .devcontainer/setup.sh",
-  "forwardPorts": [6080],
+  "forwardPorts": [6080, 8000, 2222],
   "portsAttributes": {
     "6080": {
-      "label": "Ratan OS Desktop",
+      "label": "Ratan OS Desktop (noVNC)",
       "onAutoForward": "notify"
+    },
+    "8000": {
+      "label": "RatanSec OS Cockpit",
+      "onAutoForward": "silent"
+    },
+    "2222": {
+      "label": "VM SSH Forward",
+      "onAutoForward": "silent"
     }
   }
 }

@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
+DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
+PID_FILE="${VM_DIR}/qemu.pid"
+NOVNC_PID="${VM_DIR}/novnc.pid"
+LOG_FILE="${VM_DIR}/qemu.log"
+ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-virt-3.21.0-x86_64.iso"
+RATANSEC_QCOW2_URL="https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/ratansec-os-image-v1.0.0/ratansec-os-1.0.0-amd64.qcow2"
+RATAN_LITE_TAG="v1.1.0"
+
+mkdir -p "${VM_DIR}"
+
+detect_accel() {
+  if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    echo "kvm"
+  else
+    echo "tcg"
+  fi
+}
+
+is_running() {
+  local pid_path="$1"
+  if [[ -f "$pid_path" ]]; then
+    local pid
+    pid="$(cat "$pid_path" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+ensure_disk() {
+  if [[ ! -f "${DISK_IMG}" ]]; then
+    qemu-img create -f qcow2 "${DISK_IMG}" "${RATAN_VM_DISK_SIZE:-20G}" >/dev/null
+  fi
+}
+
+fetch_alpine() {
+  local iso="${VM_DIR}/alpine.iso"
+  if [[ ! -f "$iso" ]]; then
+    echo "Downloading Alpine Linux v3.21 virt ISO (~60 MB)..."
+    curl -fsSL --retry 3 -o "${iso}.part" "${ALPINE_URL}"
+    mv -f "${iso}.part" "$iso"
+  fi
+  echo "$iso"
+}
+
+fetch_ratansec() {
+  local qcow="${VM_DIR}/ratansec-os.qcow2"
+  if [[ ! -f "$qcow" ]]; then
+    echo "Downloading RatanSec OS qcow2 from GitHub Releases..."
+    curl -fsSL --retry 3 -o "${qcow}.part" "${RATANSEC_QCOW2_URL}"
+    mv -f "${qcow}.part" "$qcow"
+  fi
+  echo "$qcow"
+}
+
+cmd_start() {
+  local mode="${1:-alpine}"
+  local accel ram cpus
+  accel="${QEMU_ACCEL:-$(detect_accel)}"
+  ram="${RATAN_VM_RAM:-2048M}"
+  cpus="${RATAN_VM_CPUS:-2}"
+
+  if is_running "${PID_FILE}"; then
+    echo "VM already running (PID $(cat "${PID_FILE}"))."
+    cmd_status
+    return 0
+  fi
+
+  local qemu_args=(-M pc -accel "$accel" -m "$ram" -smp "$cpus" -vga std -vnc :0 -daemonize -pidfile "${PID_FILE}" -D "${LOG_FILE}")
+  qemu_args+=(-netdev "user,id=net0,hostfwd=tcp::2222-:22,hostfwd=tcp::8000-:8000" -device "virtio-net-pci,netdev=net0")
+
+  case "$mode" in
+    alpine)
+      ensure_disk
+      local iso
+      iso="$(fetch_alpine)"
+      qemu_args+=(-cdrom "$iso" -drive "file=${DISK_IMG},if=virtio" -boot order=dc)
+      ;;
+    ratansec)
+      local qcow
+      qcow="$(fetch_ratansec)"
+      qemu_args+=(-drive "file=${qcow},if=virtio")
+      ;;
+    iso)
+      local custom_iso="${2:-}"
+      [[ -f "$custom_iso" ]] || { echo "Custom ISO not found: $custom_iso" >&2; exit 2; }
+      ensure_disk
+      qemu_args+=(-cdrom "$custom_iso" -drive "file=${DISK_IMG},if=virtio" -boot order=dc)
+      ;;
+    *)
+      echo "Unknown boot mode: $mode (use: alpine | ratansec | iso <path>)" >&2
+      exit 1
+      ;;
+  esac
+
+  echo "Booting VM ($mode, accel=$accel, ram=$ram, cpus=$cpus)..."
+  qemu-system-x86_64 "${qemu_args[@]}"
+
+  if ! is_running "${NOVNC_PID}"; then
+    websockify -D --web=/usr/share/novnc/ 6080 localhost:5900 >/dev/null 2>&1 || true
+    pgrep -f "websockify.*6080" | head -n 1 > "${NOVNC_PID}" || true
+  fi
+  cmd_status
+}
+
+cmd_stop() {
+  for p in "${PID_FILE}" "${NOVNC_PID}"; do
+    if is_running "$p"; then
+      kill "$(cat "$p")" 2>/dev/null || true
+    fi
+    rm -f "$p"
+  done
+  echo "VM and noVNC stopped."
+}
+
+cmd_status() {
+  if is_running "${PID_FILE}"; then
+    echo "QEMU   : running (PID $(cat "${PID_FILE}"))"
+  else
+    echo "QEMU   : stopped"
+  fi
+  if is_running "${NOVNC_PID}"; then
+    echo "noVNC  : http://localhost:6080/vnc.html"
+  else
+    echo "noVNC  : stopped"
+  fi
+  echo "SSH    : ssh -p 2222 root@localhost (once SSH enabled inside VM)"
+  echo "Cockpit: http://localhost:8000 (when RatanSec OS cockpit is active)"
+}
+
+cmd_logs() {
+  if [[ -f "${LOG_FILE}" ]]; then
+    tail -n 60 "${LOG_FILE}"
+  else
+    echo "No log file at ${LOG_FILE}"
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+vmctl — Ratan OS Cloud VM Manager
+
+Usage:
+  vmctl start [alpine|ratansec|iso <path>]  Boot cloud VM + noVNC (port 6080)
+  vmctl stop                                Stop QEMU & websockify
+  vmctl status                              Show VM, noVNC, SSH & port status
+  vmctl logs                                Tail QEMU logs
+  vmctl help                                Show help
+
+Environment:
+  RATAN_VM_DIR   Working directory (default: /tmp/ratan-vm)
+  RATAN_VM_RAM   QEMU memory (default: 2048M)
+  RATAN_VM_CPUS  QEMU vCPUs (default: 2)
+  QEMU_ACCEL     Force kvm or tcg (default: auto-detect /dev/kvm)
+EOF
+}
+
+case "${1:-help}" in
+  start) shift; cmd_start "$@" ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  logs) cmd_logs ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

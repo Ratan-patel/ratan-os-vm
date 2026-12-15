@@ -1,2 +1,28 @@
-# ratan-os-vm
-Ratan OS VM - Cloud Pentesting Machine
+# Ratan OS VM — Cloud Pentesting Machine
+
+Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launcher for authorized security labs, defensive testing, and RatanSec OS / Ratan OS testing.
+
+## Features (v2.0)
+
+- **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `logs`
+- **Auto-accelerated QEMU** — detects `/dev/kvm` automatically and falls back cleanly to `tcg`
+- **Dual boot modes**:
+  - `vmctl start alpine` — fast ~60 MB Alpine Linux v3.21 boot via official CDN
+  - `vmctl start ratansec` — downloads & boots the official RatanSec OS `qcow2` release image
+  - `vmctl start iso /path/to/image.iso` — boots any verified local/reconstructed Ratan OS ISO
+- **Pre-wired port forwarding** — noVNC desktop (`6080`), RatanSec Cockpit (`8000`), and VM SSH (`2222`)
+
+## Quick Start
+
+```bash
+bash .devcontainer/setup.sh
+vmctl status
+```
+
+Or launch RatanSec OS directly:
+```bash
+vmctl stop
+vmctl start ratansec
+```
+
+> ⚠️ **Authorized testing only.** Operate security tools exclusively against labs, CTFs, owned systems, or written-authorized targets.
