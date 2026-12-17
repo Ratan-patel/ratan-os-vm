@@ -11,8 +11,10 @@ echo "1. Syntax check..."
 bash -n "$ROOT/bin/vmctl" "$ROOT/.devcontainer/setup.sh"
 python3 -m json.tool "$ROOT/.devcontainer/devcontainer.json" >/dev/null
 
-echo "2. Help, status, doctor..."
+echo "2. Help, status, doctor, version, releases..."
 "$ROOT/bin/vmctl" help | grep -q "snapshot"
+"$ROOT/bin/vmctl" version | grep -q "vmctl 2.1.0"
+"$ROOT/bin/vmctl" releases | grep -q "ratansec-os-1.0.0-amd64.qcow2"
 "$ROOT/bin/vmctl" status | grep -q "QEMU"
 "$ROOT/bin/vmctl" doctor | grep -q "ACCEL"
 
