@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.1.0"
+VMCTL_VERSION="2.2.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
 PID_FILE="${VM_DIR}/qemu.pid"
@@ -199,8 +199,58 @@ Official Ratan OS & RatanSec Releases (vmctl v${VMCTL_VERSION}):
   lite-gui   ${RATAN_GUI_ISO_URL}
   cli-iso    ${RATAN_CLI_ISO_URL}
   cli-qcow2  ${RATAN_CLI_QCOW2_URL}
+  toolkit    https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/ratan-os-1.4.0-scripts.zip
 Download hub: https://ratan-patel.github.io/downloads.html
 EOF
+}
+
+cmd_checksums() {
+  cat <<EOF
+Official SHA-256 Manifests (verify downloads with: sha256sum -c SHA256SUMS.txt):
+  ratansec-os   https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/ratansec-os-image-v1.0.0/SHA256SUMS.txt
+  ratan-os-cli  https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/SHA256SUMS
+  ratan-os-ai   https://github.com/Ratan-patel/ratan-os/releases/download/v1.2.0/SHA256SUMS
+  ratan-os-1.4  https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/SHA256SUMS.txt
+EOF
+}
+
+cmd_portcheck() {
+  python3 - "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
+import socket, sys
+for label, port in zip(("ssh", "cockpit", "novnc"), map(int, sys.argv[1:4])):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.25)
+        busy = s.connect_ex(("127.0.0.1", port)) == 0
+    print(f"{label:8s} :{port:<5d} {'IN_USE' if busy else 'FREE'}")
+PY
+}
+
+cmd_info() {
+  local mode="${1:-text}"
+  local accel disk_state
+  accel="$(detect_accel)"
+  disk_state="missing"
+  [[ -f "${DISK_IMG}" ]] && disk_state="$(du -h "${DISK_IMG}" | awk '{print $1}')"
+  if [[ "$mode" == "--json" ]]; then
+    python3 - "$VMCTL_VERSION" "$accel" "$VM_DIR" "$DISK_IMG" "$disk_state" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
+import json, os, platform, sys
+v, accel, vdir, disk, dstate, sp, cp, np = sys.argv[1:9]
+print(json.dumps({
+    "tool": "vmctl",
+    "version": v,
+    "arch": platform.machine(),
+    "cpus": os.cpu_count(),
+    "accel": accel,
+    "vm_dir": vdir,
+    "disk": disk,
+    "disk_usage": dstate,
+    "ports": {"ssh": int(sp), "cockpit": int(cp), "novnc": int(np)},
+}, indent=2))
+PY
+  else
+    echo "vmctl ${VMCTL_VERSION} | arch=$(uname -m) | cpus=$(nproc 2>/dev/null || echo ?) | accel=${accel}"
+    echo "dir=${VM_DIR} | disk=${disk_state} | ports=ssh:${SSH_PORT},cockpit:${COCKPIT_PORT},novnc:${NOVNC_PORT}"
+  fi
 }
 
 cmd_download() {
@@ -235,6 +285,9 @@ Usage:
   vmctl snapshot <list|create|restore|delete> [name]  Manage qcow2 snapshots
   vmctl verify <file> [expected-sha256]     Verify ISO/qcow2 SHA-256 checksum
   vmctl releases                            List official Ratan OS / RatanSec image URLs
+  vmctl checksums                           List official SHA256SUMS manifest URLs
+  vmctl portcheck                           Check if SSH/Cockpit/noVNC ports are free
+  vmctl info [--json]                       Show host arch, accel, disk & port telemetry
   vmctl download <target> [dir]             Resume-capable download of OS ISO/qcow2
   vmctl ssh [cmd...]                        Connect over forwarded SSH port
   vmctl logs                                Tail QEMU logs
@@ -260,6 +313,9 @@ case "${1:-help}" in
   snapshot) shift; cmd_snapshot "$@" ;;
   verify) shift; cmd_verify "$@" ;;
   releases) cmd_releases ;;
+  checksums) cmd_checksums ;;
+  portcheck) cmd_portcheck ;;
+  info) shift; cmd_info "$@" ;;
   download) shift; cmd_download "$@" ;;
   ssh) shift; cmd_ssh "$@" ;;
   logs) cmd_logs ;;
