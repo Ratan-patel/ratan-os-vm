@@ -1,0 +1,109 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ratan OS &amp; vmctl Hub</title><style>
+:root { --bg:#05080f; --card:#0d1424; --border:#1e2c4a; --txt:#e8f0ff; --dim:#8fa4c8; --accent:#00d4ff; --mint:#37f2a1; --amber:#ffaa33; --red:#ff5f7a; }
+* { box-sizing:border-box; }
+body { margin:0; padding:14px 14px 36px; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt); line-height:1.45; }
+header { padding:14px; border:1px solid var(--border); border-radius:14px; background:linear-gradient(135deg,#0c1528,#070c16); margin-bottom:14px; }
+header h1 { margin:0; font-size:20px; color:var(--accent); letter-spacing:.2px; }
+header p { margin:5px 0 0; color:var(--dim); font-size:12.5px; }
+.badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; border:1px solid var(--accent); color:var(--accent); margin-bottom:6px; }
+.tabs { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0; }
+.tab { flex:1 1 auto; padding:9px 10px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--dim); font-weight:600; font-size:12.5px; cursor:pointer; text-align:center; }
+.tab.active { background:var(--accent); color:#04101c; border-color:var(--accent); }
+.panel { display:none; }
+.panel.active { display:block; }
+.card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:10px; }
+.card h3 { margin:0 0 6px; font-size:15px; }
+.card p { margin:0 0 8px; color:var(--dim); font-size:12.5px; }
+input, select, textarea { width:100%; padding:10px; border-radius:9px; border:1px solid var(--border); background:#070c16; color:var(--txt); font-size:13px; margin-bottom:8px; font-family:ui-monospace,monospace; }
+.btn { display:inline-block; padding:8px 12px; border-radius:9px; border:1px solid var(--accent); background:var(--accent); color:#04101c; font-weight:700; font-size:12.5px; cursor:pointer; text-decoration:none; margin:3px 4px 3px 0; }
+.btn.ghost { background:transparent; color:var(--accent); }
+.btn.mint { background:var(--mint); border-color:var(--mint); color:#041a10; }
+pre, .code { background:#060a13; border:1px solid #18233a; border-radius:8px; padding:9px; font-family:ui-monospace,monospace; font-size:11.5px; color:#b8f5ff; overflow-x:auto; white-space:pre-wrap; word-break:break-word; margin:6px 0; }
+.pill { display:inline-block; padding:2px 7px; border-radius:999px; font-size:10.5px; background:#14223d; color:var(--mint); border:1px solid #24406f; margin:2px 3px 2px 0; font-weight:600; }
+.chips { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:10px; }
+.chip { padding:5px 9px; border-radius:999px; font-size:11px; border:1px solid var(--border); background:#091020; color:var(--dim); cursor:pointer; }
+.chip.active { border-color:var(--accent); color:var(--accent); background:#0d1e38; }
+.out { background:#04070e; border:1px solid #1f3359; border-radius:9px; padding:10px; font-family:ui-monospace,monospace; font-size:11.5px; color:#7cffcb; white-space:pre-wrap; min-height:42px; margin-top:6px; }
+footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
+:root{--accent:#37f2a1;}</style></head><body>
+<header><span class="badge">OS v1.4.0 · VMCTL v2.2.0</span><h1>💿 Ratan OS &amp; vmctl Hub</h1>
+<p>Interactive vmctl &amp; ratan-audit Command Builder, SHA-256 Manifests &amp; Direct ISO/QCOW2 Downloads</p></header>
+<div class="tabs">
+  <button class="tab active" onclick="switchTab('o-vm',this)">vmctl v2.2</button>
+  <button class="tab" onclick="switchTab('o-aud',this)">ratan-audit v1.4</button>
+  <button class="tab" onclick="switchTab('o-dl',this)">ISOs &amp; Downloads</button>
+</div>
+<div id="o-vm" class="panel active">
+  <div class="card"><h3>Interactive <code>vmctl v2.2.0</code> Builder</h3>
+    <select id="vm-cmd" onchange="buildVm()">
+      <option value="download">download (Resumable ISO/QCOW2)</option>
+      <option value="releases">releases (List all OS URLs)</option>
+      <option value="checksums">checksums (SHA-256 manifests)</option>
+      <option value="portcheck">portcheck (SSH/Cockpit/noVNC free?)</option>
+      <option value="info --json">info --json (Host telemetry)</option>
+      <option value="snapshot list">snapshot list</option>
+      <option value="snapshot create clean-base">snapshot create clean-base</option>
+    </select>
+    <select id="vm-tgt" onchange="buildVm()">
+      <option value="ratansec">ratansec (RatanSec OS)</option>
+      <option value="lite-gui">lite-gui (Lite GUI 7.3 ISO)</option>
+      <option value="cli-iso">cli-iso (Ethical CLI 7.3 ISO)</option>
+      <option value="cli-qcow2">cli-qcow2 (Ethical CLI QCOW2)</option>
+      <option value="toolkit">toolkit (v1.4.0 Scripts ZIP)</option>
+    </select>
+    <pre id="vm-out"></pre>
+    <button class="btn" onclick="copyTxt(document.getElementById('vm-out').textContent)">Copy Command</button>
+  </div>
+</div>
+<div id="o-aud" class="panel">
+  <div class="card"><h3><code>ratan-audit v1.4.0</code> Report Builder</h3>
+    <p>Includes <code>sysctl_hardened_count</code>, SSH root-login detection &amp; <code>RATAN-OS-SSH-ROOT-LOGIN</code> SARIF rule.</p>
+    <label><input type="checkbox" id="f-json" checked onchange="buildAud()" style="width:auto"> --json</label>
+    <label><input type="checkbox" id="f-sarif" checked onchange="buildAud()" style="width:auto"> --sarif</label>
+    <label><input type="checkbox" id="f-html" checked onchange="buildAud()" style="width:auto"> --html</label>
+    <label><input type="checkbox" id="f-md" checked onchange="buildAud()" style="width:auto"> --markdown</label>
+    <input id="f-out" value="/tmp/host-audit.txt" oninput="buildAud()">
+    <pre id="aud-out"></pre>
+    <button class="btn" onclick="copyTxt(document.getElementById('aud-out').textContent)">Copy Audit Cmd</button>
+  </div>
+</div>
+<div id="o-dl" class="panel">
+  <div class="card"><h3>Bootable Debian Live OS ISOs</h3>
+    <button class="btn" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v7.3-gui/Ratan-OS-Lite-GUI-7.3-amd64.iso')">Lite GUI 7.3 ISO (697 MB)</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/Ratan-OS-7.3-Ethical-CLI-amd64.iso')">Ethical CLI ISO (1.76 GB)</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/Ratan-OS-7.3-Ethical-CLI-amd64.qcow2')">Ethical CLI QCOW2</button>
+  </div>
+  <div class="card"><h3>Mountable Toolkit &amp; All-in-One ISOs</h3>
+    <button class="btn mint" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/Ratan-OS-Toolkit-v1.4.0.iso')">Ratan OS Toolkit v1.4.0 ISO</button>
+    <button class="btn" onclick="openExt('https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/suite-iso-v2.7.0/RatanSec-AllInOne-Suite-v2.7.0.iso')">All-In-One Suite v2.7.0 ISO</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.2.0/ratan-os-vm-2.2.0.zip')">vmctl v2.2.0 ZIP</button>
+  </div>
+  <div class="card"><h3>SHA-256 Checksum Manifests</h3>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/SHA256SUMS.txt')">ratan-os v1.4.0 SHA256SUMS</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.2.0/SHA256SUMS.txt')">vmctl v2.2.0 SHA256SUMS</button>
+  </div>
+</div>
+<footer>Ratan OS &amp; RatanSec · Authorized Security Lab</footer>
+<script>
+function copyTxt(t){ if(window.AndroidBridge && AndroidBridge.copy){ AndroidBridge.copy(t); } else if(navigator.clipboard){ navigator.clipboard.writeText(t); } }
+function openExt(u){ if(window.AndroidBridge && AndroidBridge.openUrl){ AndroidBridge.openUrl(u); } else { window.open(u,'_blank'); } }
+function switchTab(id, el){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  el.classList.add('active');
+}
+
+function buildVm(){
+  const c=document.getElementById('vm-cmd').value;
+  const t=document.getElementById('vm-tgt').value;
+  document.getElementById('vm-out').textContent=c==='download'?`./bin/vmctl download ${t}`:`./bin/vmctl ${c}`;
+}
+function buildAud(){
+  const flags=['json','sarif','html','markdown'].filter(k=>document.getElementById('f-'+(k==='markdown'?'md':k)).checked).map(k=>'--'+k).join(' ');
+  const out=document.getElementById('f-out').value.trim()||'/tmp/host-audit.txt';
+  document.getElementById('aud-out').textContent=`sudo ratan-audit ${flags} ${out}`.replace(/\s+/g,' ');
+}
+buildVm(); buildAud();
+</script></body></html>
