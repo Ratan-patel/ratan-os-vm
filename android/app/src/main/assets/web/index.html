@@ -27,21 +27,23 @@ pre, .code { background:#060a13; border:1px solid #18233a; border-radius:8px; pa
 .out { background:#04070e; border:1px solid #1f3359; border-radius:9px; padding:10px; font-family:ui-monospace,monospace; font-size:11.5px; color:#7cffcb; white-space:pre-wrap; min-height:42px; margin-top:6px; }
 footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
 :root{--accent:#37f2a1;}</style></head><body>
-<header><span class="badge">OS v1.4.0 · VMCTL v2.2.0</span><h1>💿 Ratan OS &amp; vmctl Hub</h1>
+<header><span class="badge">OS v1.4.1 · VMCTL v2.3.0</span><h1>💿 Ratan OS &amp; vmctl Hub</h1>
 <p>Interactive vmctl &amp; ratan-audit Command Builder, SHA-256 Manifests &amp; Direct ISO/QCOW2 Downloads</p></header>
 <div class="tabs">
-  <button class="tab active" onclick="switchTab('o-vm',this)">vmctl v2.2</button>
-  <button class="tab" onclick="switchTab('o-aud',this)">ratan-audit v1.4</button>
+  <button class="tab active" onclick="switchTab('o-vm',this)">vmctl v2.3</button>
+  <button class="tab" onclick="switchTab('o-aud',this)">ratan-audit v1.4.1</button>
   <button class="tab" onclick="switchTab('o-dl',this)">ISOs &amp; Downloads</button>
 </div>
 <div id="o-vm" class="panel active">
-  <div class="card"><h3>Interactive <code>vmctl v2.2.0</code> Builder</h3>
+  <div class="card"><h3>Interactive <code>vmctl v2.3.0</code> Builder</h3>
     <select id="vm-cmd" onchange="buildVm()">
       <option value="download">download (Resumable ISO/QCOW2)</option>
       <option value="releases">releases (List all OS URLs)</option>
       <option value="checksums">checksums (SHA-256 manifests)</option>
       <option value="portcheck">portcheck (SSH/Cockpit/noVNC free?)</option>
       <option value="info --json">info --json (Host telemetry)</option>
+      <option value="env">env (Print shell exports)</option>
+      <option value="check-iso Ratan-OS-Toolkit-v1.4.1.iso">check-iso (Verify CD001 &amp; Joliet SVD)</option>
       <option value="snapshot list">snapshot list</option>
       <option value="snapshot create clean-base">snapshot create clean-base</option>
     </select>
@@ -57,12 +59,13 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
   </div>
 </div>
 <div id="o-aud" class="panel">
-  <div class="card"><h3><code>ratan-audit v1.4.0</code> Report Builder</h3>
+  <div class="card"><h3><code>ratan-audit v1.4.1</code> Report Builder</h3>
     <p>Includes <code>sysctl_hardened_count</code>, SSH root-login detection &amp; <code>RATAN-OS-SSH-ROOT-LOGIN</code> SARIF rule.</p>
     <label><input type="checkbox" id="f-json" checked onchange="buildAud()" style="width:auto"> --json</label>
     <label><input type="checkbox" id="f-sarif" checked onchange="buildAud()" style="width:auto"> --sarif</label>
     <label><input type="checkbox" id="f-html" checked onchange="buildAud()" style="width:auto"> --html</label>
     <label><input type="checkbox" id="f-md" checked onchange="buildAud()" style="width:auto"> --markdown</label>
+    <label><input type="checkbox" id="f-csv" checked onchange="buildAud()" style="width:auto"> --csv</label>
     <input id="f-out" value="/tmp/host-audit.txt" oninput="buildAud()">
     <pre id="aud-out"></pre>
     <button class="btn" onclick="copyTxt(document.getElementById('aud-out').textContent)">Copy Audit Cmd</button>
@@ -75,13 +78,13 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
     <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/Ratan-OS-7.3-Ethical-CLI-amd64.qcow2')">Ethical CLI QCOW2</button>
   </div>
   <div class="card"><h3>Mountable Toolkit &amp; All-in-One ISOs</h3>
-    <button class="btn mint" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/Ratan-OS-Toolkit-v1.4.0.iso')">Ratan OS Toolkit v1.4.0 ISO</button>
-    <button class="btn" onclick="openExt('https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/suite-iso-v2.7.0/RatanSec-AllInOne-Suite-v2.7.0.iso')">All-In-One Suite v2.7.0 ISO</button>
-    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.2.0/ratan-os-vm-2.2.0.zip')">vmctl v2.2.0 ZIP</button>
+    <button class="btn mint" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/Ratan-OS-Toolkit-v1.4.1.iso')">Ratan OS Toolkit v1.4.1 ISO</button>
+    <button class="btn" onclick="openExt('https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/suite-iso-v2.7.0/RatanSec-AllInOne-Suite-v2.7.0.iso')">All-In-One Suite ISO</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.3.0/ratan-os-vm-2.3.0.zip')">vmctl v2.3.0 ZIP</button>
   </div>
   <div class="card"><h3>SHA-256 Checksum Manifests</h3>
-    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/SHA256SUMS.txt')">ratan-os v1.4.0 SHA256SUMS</button>
-    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.2.0/SHA256SUMS.txt')">vmctl v2.2.0 SHA256SUMS</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/SHA256SUMS.txt')">ratan-os v1.4.1 SHA256SUMS</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.3.0/SHA256SUMS.txt')">vmctl v2.3.0 SHA256SUMS</button>
   </div>
 </div>
 <footer>Ratan OS &amp; RatanSec · Authorized Security Lab</footer>
@@ -101,7 +104,7 @@ function buildVm(){
   document.getElementById('vm-out').textContent=c==='download'?`./bin/vmctl download ${t}`:`./bin/vmctl ${c}`;
 }
 function buildAud(){
-  const flags=['json','sarif','html','markdown'].filter(k=>document.getElementById('f-'+(k==='markdown'?'md':k)).checked).map(k=>'--'+k).join(' ');
+  const flags=['json','sarif','html','markdown','csv'].filter(k=>document.getElementById('f-'+(k==='markdown'?'md':k)).checked).map(k=>'--'+k).join(' ');
   const out=document.getElementById('f-out').value.trim()||'/tmp/host-audit.txt';
   document.getElementById('aud-out').textContent=`sudo ratan-audit ${flags} ${out}`.replace(/\s+/g,' ');
 }
