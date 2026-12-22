@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.2.0"
+VMCTL_VERSION="2.3.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
 PID_FILE="${VM_DIR}/qemu.pid"
@@ -253,6 +253,46 @@ PY
   fi
 }
 
+cmd_env() {
+  cat <<EOF
+export RATAN_VM_DIR="${VM_DIR}"
+export RATAN_VM_RAM="${RAM:-2048M}"
+export RATAN_VM_CPUS="${CPUS:-2}"
+export RATAN_SSH_PORT="${SSH_PORT}"
+export RATAN_NOVNC_PORT="${NOVNC_PORT}"
+export RATAN_COCKPIT_PORT="${COCKPIT_PORT}"
+export QEMU_ACCEL="$(detect_accel)"
+EOF
+}
+
+cmd_check_iso() {
+  local f="${1:-}"
+  if [[ -z "$f" || ! -f "$f" ]]; then
+    echo "Usage: vmctl check-iso <path/to/image.iso>" >&2
+    exit 2
+  fi
+  python3 - "$f" <<'PY'
+import os, struct, sys
+p = sys.argv[1]
+sz = os.path.getsize(p)
+if sz < 20 * 2048:
+    raise SystemExit("FAIL: file too small to be ISO 9660")
+with open(p, "rb") as fh:
+    fh.seek(16 * 2048)
+    pvd = fh.read(2048)
+    svd = fh.read(2048)
+if pvd[0] != 1 or pvd[1:6] != b"CD001":
+    raise SystemExit("FAIL: missing ISO 9660 PVD (CD001)")
+sectors = struct.unpack("<I", pvd[80:84])[0]
+vol = pvd[40:72].decode("ascii", "replace").strip()
+joliet = (svd[0] == 2 and svd[1:6] == b"CD001" and svd[88:91] == b"%/E")
+size_ok = (sz == sectors * 2048)
+print(f"ISO_OK volume={vol} sectors={sectors} size_match={size_ok} joliet={joliet}")
+if not size_ok:
+    raise SystemExit(1)
+PY
+}
+
 cmd_download() {
   local target="${1:-ratansec}"
   local out_dir="${2:-${VM_DIR}}"
@@ -288,6 +328,8 @@ Usage:
   vmctl checksums                           List official SHA256SUMS manifest URLs
   vmctl portcheck                           Check if SSH/Cockpit/noVNC ports are free
   vmctl info [--json]                       Show host arch, accel, disk & port telemetry
+  vmctl env                                 Print shell exports for current VM config
+  vmctl check-iso <file>                    Verify ISO 9660 (CD001) & Joliet SVD headers
   vmctl download <target> [dir]             Resume-capable download of OS ISO/qcow2
   vmctl ssh [cmd...]                        Connect over forwarded SSH port
   vmctl logs                                Tail QEMU logs
@@ -316,6 +358,8 @@ case "${1:-help}" in
   checksums) cmd_checksums ;;
   portcheck) cmd_portcheck ;;
   info) shift; cmd_info "$@" ;;
+  env) cmd_env ;;
+  check-iso) shift; cmd_check_iso "$@" ;;
   download) shift; cmd_download "$@" ;;
   ssh) shift; cmd_ssh "$@" ;;
   logs) cmd_logs ;;
