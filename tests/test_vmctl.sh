@@ -13,15 +13,16 @@ python3 -m json.tool "$ROOT/.devcontainer/devcontainer.json" >/dev/null
 
 echo "2. Help, status, doctor, version, releases, checksums, portcheck, info..."
 "$ROOT/bin/vmctl" help | grep -q "snapshot"
-"$ROOT/bin/vmctl" version | grep -q "vmctl 2.5.0"
+"$ROOT/bin/vmctl" version | grep -q "vmctl 2.6.0"
 "$ROOT/bin/vmctl" releases | grep -q "ratansec-os-1.0.0-amd64.qcow2"
 "$ROOT/bin/vmctl" checksums | grep -q "SHA256SUMS"
 "$ROOT/bin/vmctl" portcheck | grep -q "ssh"
-"$ROOT/bin/vmctl" harden-check --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.5.0" and d["check"]=="harden-check" and "host_pqc_ssh_kex" in d'
-"$ROOT/bin/vmctl" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.5.0" and "ports" in d'
+"$ROOT/bin/vmctl" harden-check --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.6.0" and d["check"]=="harden-check" and "host_pqc_ssh_kex" in d and "hardening_score" in d and "running_as_root" in d'
+"$ROOT/bin/vmctl" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.6.0" and "ports" in d'
 "$ROOT/bin/vmctl" env | grep -q "RATAN_VM_DIR="
 "$ROOT/bin/vmctl" status | grep -q "QEMU"
-"$ROOT/bin/vmctl" doctor | grep -q "ACCEL"
+DOCTOR_OUT="$("$ROOT/bin/vmctl" doctor)"
+grep -q "ACCEL" <<< "$DOCTOR_OUT"
 
 echo "3. Checksum verify pass & mismatch detection..."
 echo "ratan-vm-checksum-test" > "$TMPDIR_TEST/sample.img"
