@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.3.0"
+VMCTL_VERSION="2.5.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
 PID_FILE="${VM_DIR}/qemu.pid"
@@ -199,7 +199,7 @@ Official Ratan OS & RatanSec Releases (vmctl v${VMCTL_VERSION}):
   lite-gui   ${RATAN_GUI_ISO_URL}
   cli-iso    ${RATAN_CLI_ISO_URL}
   cli-qcow2  ${RATAN_CLI_QCOW2_URL}
-  toolkit    https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/ratan-os-1.4.0-scripts.zip
+  toolkit    https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/ratan-os-1.4.1-scripts.zip
 Download hub: https://ratan-patel.github.io/downloads.html
 EOF
 }
@@ -210,7 +210,7 @@ Official SHA-256 Manifests (verify downloads with: sha256sum -c SHA256SUMS.txt):
   ratansec-os   https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/ratansec-os-image-v1.0.0/SHA256SUMS.txt
   ratan-os-cli  https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/SHA256SUMS
   ratan-os-ai   https://github.com/Ratan-patel/ratan-os/releases/download/v1.2.0/SHA256SUMS
-  ratan-os-1.4  https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.0/SHA256SUMS.txt
+  ratan-os-1.4  https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/SHA256SUMS.txt
 EOF
 }
 
@@ -250,6 +250,45 @@ PY
   else
     echo "vmctl ${VMCTL_VERSION} | arch=$(uname -m) | cpus=$(nproc 2>/dev/null || echo ?) | accel=${accel}"
     echo "dir=${VM_DIR} | disk=${disk_state} | ports=ssh:${SSH_PORT},cockpit:${COCKPIT_PORT},novnc:${NOVNC_PORT}"
+  fi
+}
+
+cmd_harden_check() {
+  local mode="${1:-text}"
+  local accel pqc_ssh disk_perm
+  accel="$(detect_accel)"
+  pqc_ssh="false"
+  if command -v ssh >/dev/null 2>&1 && ssh -Q kex 2>/dev/null | grep -qiE 'mlkem|sntrup761'; then
+    pqc_ssh="true"
+  fi
+  disk_perm="missing"
+  if [[ -f "${DISK_IMG}" ]]; then
+    disk_perm="$(stat -c '%a' "${DISK_IMG}" 2>/dev/null || echo unknown)"
+  fi
+  if [[ "$mode" == "--json" ]]; then
+    python3 - "$VMCTL_VERSION" "$accel" "$pqc_ssh" "$disk_perm" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
+import json, sys
+v, accel, pqc, dperm, sp, cp, np = sys.argv[1:8]
+print(json.dumps({
+    "tool": "vmctl",
+    "version": v,
+    "check": "harden-check",
+    "accel": accel,
+    "host_pqc_ssh_kex": pqc == "true",
+    "disk_mode": dperm,
+    "loopback_defaults": {"ssh": int(sp), "cockpit": int(cp), "novnc": int(np)},
+    "recommendations": [
+        "Use SSH keys with IdentitiesOnly=yes and Verify/Check SHA-256 before booting ISOs.",
+        "Keep noVNC/Cockpit forwarded ports private (localhost/Codespaces auth only).",
+        "Prefer hybrid PQC SSH KEX (mlkem768x25519-sha256) when supported by OpenSSH.",
+    ],
+}, indent=2))
+PY
+  else
+    echo "vmctl ${VMCTL_VERSION} harden-check:"
+    echo "  accel=${accel} | host_pqc_ssh_kex=${pqc_ssh} | disk_mode=${disk_perm}"
+    echo "  ports: ssh=${SSH_PORT}, cockpit=${COCKPIT_PORT}, novnc=${NOVNC_PORT}"
+    echo "  tip: verify ISO/qcow2 SHA-256 via 'vmctl verify' before booting."
   fi
 }
 
@@ -327,6 +366,7 @@ Usage:
   vmctl releases                            List official Ratan OS / RatanSec image URLs
   vmctl checksums                           List official SHA256SUMS manifest URLs
   vmctl portcheck                           Check if SSH/Cockpit/noVNC ports are free
+  vmctl harden-check [--json]               Check host PQC SSH KEX, perms & hardening tips
   vmctl info [--json]                       Show host arch, accel, disk & port telemetry
   vmctl env                                 Print shell exports for current VM config
   vmctl check-iso <file>                    Verify ISO 9660 (CD001) & Joliet SVD headers
@@ -357,6 +397,7 @@ case "${1:-help}" in
   releases) cmd_releases ;;
   checksums) cmd_checksums ;;
   portcheck) cmd_portcheck ;;
+  harden-check) shift; cmd_harden_check "$@" ;;
   info) shift; cmd_info "$@" ;;
   env) cmd_env ;;
   check-iso) shift; cmd_check_iso "$@" ;;
