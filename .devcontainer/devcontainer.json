@@ -1,21 +1,42 @@
 {
-  "name": "Ratan OS Cloud VM",
+  "name": "Ratan OS Cloud VM (Turnkey Lab)",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
-  "features": {},
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb",
+    "storage": "32gb"
+  },
+  "remoteEnv": {
+    "RATAN_VM_BIND_HOST": "127.0.0.1",
+    "RATAN_NOVNC_PORT": "6080",
+    "RATAN_COCKPIT_PORT": "8000",
+    "RATAN_SSH_PORT": "2222",
+    "RATAN_AUTO_START": "1",
+    "RATAN_PREFETCH_OS": "1",
+    "RATAN_VM_MODE": "ratan-gui"
+  },
   "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/start-desktop.sh",
   "forwardPorts": [6080, 8000, 2222],
   "portsAttributes": {
     "6080": {
       "label": "Ratan OS Desktop (noVNC)",
-      "onAutoForward": "notify"
+      "onAutoForward": "openBrowser"
     },
     "8000": {
       "label": "RatanSec OS Cockpit",
-      "onAutoForward": "silent"
+      "onAutoForward": "notify"
     },
     "2222": {
       "label": "VM SSH Forward",
       "onAutoForward": "silent"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
     }
   }
 }
