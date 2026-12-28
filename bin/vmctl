@@ -1,23 +1,45 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.6.0"
+VMCTL_VERSION="2.7.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
 PID_FILE="${VM_DIR}/qemu.pid"
 NOVNC_PID="${VM_DIR}/novnc.pid"
 LOG_FILE="${VM_DIR}/qemu.log"
+NOVNC_LOG="${VM_DIR}/novnc.log"
+KNOWN_HOSTS_FILE="${VM_DIR}/known_hosts"
+
+RATAN_LITE_TAG="v1.3.0"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-virt-3.21.0-x86_64.iso"
 RATANSEC_QCOW2_URL="https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/ratansec-os-image-v1.0.0/ratansec-os-1.0.0-amd64.qcow2"
 RATAN_GUI_ISO_URL="https://github.com/Ratan-patel/ratan-os/releases/download/v7.3-gui/Ratan-OS-Lite-GUI-7.3-amd64.iso"
-RATAN_CLI_ISO_URL="https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/Ratan-OS-7.3-Ethical-CLI-amd64.iso"
-RATAN_CLI_QCOW2_URL="https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/Ratan-OS-7.3-Ethical-CLI-amd64.qcow2"
-RATAN_LITE_TAG="v1.3.0"
+RATAN_CLI_ISO_URL="https://github.com/Ratan-patel/ratan-os/releases/download/${RATAN_LITE_TAG}/Ratan-OS-7.3-Ethical-CLI-amd64.iso"
+RATAN_CLI_QCOW2_URL="https://github.com/Ratan-patel/ratan-os/releases/download/${RATAN_LITE_TAG}/Ratan-OS-7.3-Ethical-CLI-amd64.qcow2"
+RATAN_TOOLKIT_ZIP_URL="https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/ratan-os-1.4.1-scripts.zip"
+RATAN_VM_SUMS_URL="https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.4.0/SHA256SUMS.txt"
 
 SSH_PORT="${RATAN_SSH_PORT:-2222}"
 COCKPIT_PORT="${RATAN_COCKPIT_PORT:-8000}"
 NOVNC_PORT="${RATAN_NOVNC_PORT:-6080}"
-mkdir -p "${VM_DIR}"
+BIND_HOST="${RATAN_VM_BIND_HOST:-127.0.0.1}"
+SSH_USER="${RATAN_SSH_USER:-root}"
+SSH_STRICT="${RATAN_SSH_STRICT:-accept-new}"
+
+ensure_vm_dir() {
+  umask 077
+  install -d -m 0700 "${VM_DIR}"
+}
+
+ensure_out_dir() {
+  local dir="$1"
+  umask 077
+  if [[ "$dir" == "${VM_DIR}" ]]; then
+    install -d -m 0700 "$dir"
+  elif [[ ! -d "$dir" ]]; then
+    install -d -m 0700 "$dir"
+  fi
+}
 
 detect_accel() {
   if [[ -r /dev/kvm && -w /dev/kvm ]]; then
@@ -27,59 +49,491 @@ detect_accel() {
   fi
 }
 
+validate_port() {
+  local name="$1"
+  local val="$2"
+  if [[ ! "$val" =~ ^[1-9][0-9]{0,4}$ ]] || (( val > 65535 )); then
+    echo "ERROR: Invalid ${name} port '${val}' (must be integer 1..65535)." >&2
+    return 1
+  fi
+}
+
+validate_bind_host() {
+  local host="$1"
+  python3 - "$host" <<'PY'
+import ipaddress, sys
+h = sys.argv[1]
+if not h or any(ord(c) < 33 or ord(c) == 127 for c in h):
+    raise SystemExit(f"ERROR: Invalid RATAN_VM_BIND_HOST '{h}'.")
+if h == "localhost":
+    raise SystemExit(0)
+if "%" in h:
+    raise SystemExit(f"ERROR: Zone-scoped bind host not allowed: '{h}'.")
+try:
+    ipaddress.ip_address(h)
+except ValueError:
+    raise SystemExit(f"ERROR: Invalid RATAN_VM_BIND_HOST '{h}' (use IPv4, IPv6, or localhost).")
+PY
+}
+
+is_loopback_host() {
+  local host="$1"
+  python3 - "$host" <<'PY'
+import ipaddress, sys
+h = sys.argv[1]
+if h == "localhost":
+    raise SystemExit(0)
+try:
+    ip = ipaddress.ip_address(h)
+except ValueError:
+    raise SystemExit(1)
+raise SystemExit(0 if ip.is_loopback else 1)
+PY
+}
+
+normalize_addr_host() {
+  local host="$1"
+  if [[ "$host" == "localhost" ]]; then
+    echo "127.0.0.1"
+  else
+    echo "$host"
+  fi
+}
+
+format_host_port() {
+  local host="$1"
+  local port="$2"
+  if [[ "$host" == *:* ]]; then
+    echo "[${host}]:${port}"
+  else
+    echo "${host}:${port}"
+  fi
+}
+
+validate_sha256_hex() {
+  local hex="$1"
+  [[ "$hex" =~ ^[0-9A-Fa-f]{64}$ ]]
+}
+
+validate_https_url() {
+  local url="$1"
+  python3 - "$url" <<'PY'
+import ipaddress, re, sys
+from urllib.parse import urlsplit
+
+u = sys.argv[1].strip()
+if not u or any(ord(c) < 33 or ord(c) == 127 for c in u):
+    raise SystemExit("BLOCKED: empty or control-character URL refused")
+
+p = urlsplit(u)
+if p.scheme != "https":
+    raise SystemExit(f"BLOCKED: only https:// download URLs allowed (got {p.scheme!r})")
+if p.username is not None or p.password is not None:
+    raise SystemExit("BLOCKED: embedded credentials not allowed in URL")
+
+try:
+    _ = p.port
+except ValueError:
+    raise SystemExit("BLOCKED: invalid port in URL")
+
+raw_host = p.hostname
+if not raw_host:
+    raise SystemExit("BLOCKED: missing hostname in URL")
+if "%" in raw_host:
+    raise SystemExit(f"BLOCKED: zone-scoped host refused ({raw_host})")
+
+h = raw_host.lower().rstrip(".")
+if not h:
+    raise SystemExit("BLOCKED: empty hostname in URL")
+
+blocked_hosts = {
+    "localhost",
+    "localhost.localdomain",
+    "0.0.0.0",
+    "::1",
+    "metadata",
+    "metadata.goog",
+    "metadata.google.internal",
+    "169.254.169.254",
+    "100.100.100.200",
+}
+blocked_suffixes = (".localhost", ".localhost.localdomain", ".local", ".internal")
+if h in blocked_hosts or h.endswith(blocked_suffixes):
+    raise SystemExit(f"BLOCKED: private/metadata host refused ({h})")
+
+# Reject integer, hex, octal, and shorthand IPv4 notations (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1).
+if ":" not in h:
+    labels = h.split(".")
+    if all(re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)", lbl) for lbl in labels):
+        if len(labels) != 4:
+            raise SystemExit(f"BLOCKED: non-canonical IPv4 host refused ({h})")
+        if any(lbl.startswith("0x") or (len(lbl) > 1 and lbl.startswith("0")) for lbl in labels):
+            raise SystemExit(f"BLOCKED: hex/octal IPv4 host refused ({h})")
+
+blocked_nets = (
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("100.100.100.200/32"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("::ffff:0:0:0/96"),
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("2002::/16"),
+    ipaddress.ip_network("fec0::/10"),
+    ipaddress.ip_network("ff00::/8"),
+)
+
+try:
+    ip = ipaddress.ip_address(h)
+except ValueError:
+    ip = None
+
+if ip is not None:
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+        or (not ip.is_global)
+    ):
+        raise SystemExit(f"BLOCKED: non-public IP refused ({h})")
+    for net in blocked_nets:
+        if ip.version == net.version and ip in net:
+            raise SystemExit(f"BLOCKED: disallowed IP range refused ({h} in {net})")
+PY
+}
+
+verify_file_checksum() {
+  local target="$1"
+  local expected_hex="${2:-}"
+  local manifest="${3:-}"
+  local display_name="${4:-$(basename "$target")}"
+
+  [[ -f "$target" ]] || { echo "File not found: $target" >&2; return 2; }
+
+  local actual
+  actual="$(sha256sum -- "$target" | awk '{print tolower($1)}')"
+  echo "SHA-256: $actual  $target"
+
+  if [[ -n "$manifest" ]]; then
+    [[ -f "$manifest" ]] || { echo "Manifest not found: $manifest" >&2; return 2; }
+    local expected_from_manifest
+    expected_from_manifest="$(python3 - "$manifest" "$display_name" <<'PY'
+import os, re, sys
+manifest_path, target_name = sys.argv[1], os.path.basename(sys.argv[2])
+matches = []
+pat = re.compile(r"^([0-9A-Fa-f]{64})[ \t]+[*]?(.+)$")
+with open(manifest_path, "r", encoding="utf-8", errors="replace") as fh:
+    for line in fh:
+        line = line.rstrip("\r\n")
+        if not line or line.lstrip().startswith("#"):
+            continue
+        m = pat.match(line)
+        if not m:
+            continue
+        digest, fname = m.group(1).lower(), m.group(2).strip()
+        if fname.startswith("./"):
+            fname = fname[2:]
+        if os.path.basename(fname) == target_name:
+            matches.append(digest)
+unique = sorted(set(matches))
+if not unique:
+    raise SystemExit(f"ERROR: No SHA-256 entry for '{target_name}' in manifest '{manifest_path}'.")
+if len(unique) > 1:
+    raise SystemExit(f"ERROR: Conflicting SHA-256 entries for '{target_name}' in manifest '{manifest_path}'.")
+print(unique[0])
+PY
+)" || return 2
+    if [[ "$actual" != "$expected_from_manifest" ]]; then
+      echo "CHECKSUM MISMATCH! expected=$expected_from_manifest (manifest: $manifest)" >&2
+      return 3
+    fi
+    echo "MANIFEST_OK: $manifest ($display_name)"
+  fi
+
+  if [[ -n "$expected_hex" ]]; then
+    if ! validate_sha256_hex "$expected_hex"; then
+      echo "ERROR: Invalid expected SHA-256 digest '${expected_hex}' (must be 64 hex chars)." >&2
+      return 2
+    fi
+    local expected_lower
+    expected_lower="${expected_hex,,}"
+    if [[ "$actual" != "$expected_lower" ]]; then
+      echo "CHECKSUM MISMATCH! expected=$expected_lower" >&2
+      return 3
+    fi
+  fi
+}
+
+download_file() {
+  local url="$1"
+  local dest="$2"
+  shift 2
+  local expected_sha=""
+  local manifest=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --sha256)
+        [[ $# -ge 2 ]] || { echo "ERROR: --sha256 requires a 64-char hex value." >&2; return 2; }
+        expected_sha="$2"
+        shift 2
+        ;;
+      --manifest)
+        [[ $# -ge 2 ]] || { echo "ERROR: --manifest requires a file path." >&2; return 2; }
+        manifest="$2"
+        shift 2
+        ;;
+      *)
+        echo "ERROR: Unknown download_file option: $1" >&2
+        return 2
+        ;;
+    esac
+  done
+
+  validate_https_url "$url" || return 1
+
+  if [[ -n "$expected_sha" ]] && ! validate_sha256_hex "$expected_sha"; then
+    echo "ERROR: Invalid --sha256 digest '${expected_sha}' (must be 64 hex chars)." >&2
+    return 2
+  fi
+  if [[ -n "$manifest" && ! -f "$manifest" ]]; then
+    echo "ERROR: Manifest file not found: $manifest" >&2
+    return 2
+  fi
+
+  local out_dir
+  out_dir="$(dirname "$dest")"
+  ensure_out_dir "$out_dir"
+
+  local tmp="${dest}.part"
+  (
+    umask 077
+    trap 'rm -f -- "$tmp"' EXIT
+    curl \
+      --proto '=https' \
+      --proto-redir '=https' \
+      --tlsv1.2 \
+      --connect-timeout 15 \
+      --max-redirs 5 \
+      --fail \
+      --location \
+      --show-error \
+      --retry 3 \
+      -s \
+      -o "$tmp" \
+      -- "$url"
+
+    if [[ -n "$expected_sha" || -n "$manifest" ]]; then
+      if ! verify_file_checksum "$tmp" "$expected_sha" "$manifest" "$(basename "$dest")"; then
+        rm -f -- "$tmp" "$dest"
+        exit 3
+      fi
+    fi
+
+    mv -f -- "$tmp" "$dest"
+  )
+}
+
+cmdline_matches() {
+  local pid="$1"
+  local pattern="$2"
+  local cmdline_path="/proc/${pid}/cmdline"
+  [[ -r "$cmdline_path" ]] || return 1
+  local cmdline
+  cmdline="$(tr '\0' ' ' < "$cmdline_path" 2>/dev/null || true)"
+  [[ -n "$cmdline" ]] || return 1
+  local cmdline_lc="${cmdline,,}"
+  local pattern_lc="${pattern,,}"
+  [[ "$cmdline_lc" == *"$pattern_lc"* ]]
+}
+
 is_running() {
   local pid_path="$1"
+  local expected_pattern="${2:-}"
   if [[ -f "$pid_path" ]]; then
     local pid
     pid="$(cat "$pid_path" 2>/dev/null || true)"
-    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
-      return 0
+    if [[ "$pid" =~ ^[0-9]+$ ]] && (( 10#$pid > 1 )) && kill -0 "$pid" 2>/dev/null; then
+      if [[ -z "$expected_pattern" ]] || cmdline_matches "$pid" "$expected_pattern"; then
+        return 0
+      fi
     fi
   fi
   return 1
 }
 
+stop_pid_file() {
+  local pid_path="$1"
+  local expected_pattern="$2"
+  local label="$3"
+  [[ -f "$pid_path" ]] || return 0
+
+  local pid
+  pid="$(cat "$pid_path" 2>/dev/null || true)"
+  if [[ ! "$pid" =~ ^[0-9]+$ ]] || (( 10#$pid <= 1 )); then
+    echo "WARNING: Removing invalid ${label} PID file (${pid_path}: '${pid}')." >&2
+    rm -f -- "$pid_path"
+    return 0
+  fi
+
+  if ! kill -0 "$pid" 2>/dev/null; then
+    rm -f -- "$pid_path"
+    return 0
+  fi
+
+  if ! cmdline_matches "$pid" "$expected_pattern"; then
+    echo "WARNING: Refusing to signal PID ${pid} for ${label}: cmdline does not match '${expected_pattern}'." >&2
+    rm -f -- "$pid_path"
+    return 0
+  fi
+
+  kill -TERM "$pid" 2>/dev/null || true
+  local i=0
+  while (( i < 50 )) && kill -0 "$pid" 2>/dev/null; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "WARNING: ${label} PID ${pid} did not exit after SIGTERM (5s); sending SIGKILL." >&2
+    kill -KILL "$pid" 2>/dev/null || true
+    sleep 0.2
+  fi
+
+  rm -f -- "$pid_path"
+}
+
+detect_running_vm_accel() {
+  if ! is_running "${PID_FILE}" "qemu"; then
+    echo "stopped"
+    return 0
+  fi
+  local pid cmdline
+  pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
+  cmdline="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+  if [[ "$cmdline" =~ -accel[[:space:]]+([A-Za-z0-9,:=_-]+) ]]; then
+    echo "${BASH_REMATCH[1]}"
+  elif [[ "$cmdline" == *"-enable-kvm"* ]]; then
+    echo "kvm"
+  else
+    echo "unknown"
+  fi
+}
+
 ensure_disk() {
+  ensure_vm_dir
   if [[ ! -f "${DISK_IMG}" ]]; then
     qemu-img create -f qcow2 "${DISK_IMG}" "${RATAN_VM_DISK_SIZE:-20G}" >/dev/null
   fi
 }
 
 fetch_alpine() {
+  ensure_vm_dir
   local iso="${VM_DIR}/alpine.iso"
   if [[ ! -f "$iso" ]]; then
-    echo "Downloading Alpine Linux v3.21 virt ISO (~60 MB)..."
-    curl -fsSL --retry 3 -o "${iso}.part" "${ALPINE_URL}"
-    mv -f "${iso}.part" "$iso"
+    echo "Downloading Alpine Linux v3.21 virt ISO (~60 MB)..." >&2
+    download_file "${ALPINE_URL}" "$iso"
   fi
   echo "$iso"
 }
 
 fetch_ratansec() {
+  ensure_vm_dir
   local qcow="${VM_DIR}/ratansec-os.qcow2"
   if [[ ! -f "$qcow" ]]; then
-    echo "Downloading RatanSec OS qcow2 from GitHub Releases..."
-    curl -fsSL --retry 3 -o "${qcow}.part" "${RATANSEC_QCOW2_URL}"
-    mv -f "${qcow}.part" "$qcow"
+    echo "Downloading RatanSec OS qcow2 from GitHub Releases..." >&2
+    download_file "${RATANSEC_QCOW2_URL}" "$qcow"
   fi
   echo "$qcow"
 }
 
 cmd_start() {
   local mode="${1:-alpine}"
+  local custom_iso="${2:-}"
   local accel ram cpus
+
+  validate_port "SSH" "${SSH_PORT}" || exit 1
+  validate_port "Cockpit" "${COCKPIT_PORT}" || exit 1
+  validate_port "noVNC" "${NOVNC_PORT}" || exit 1
+  validate_bind_host "${BIND_HOST}" || exit 1
+
   accel="${QEMU_ACCEL:-$(detect_accel)}"
   ram="${RATAN_VM_RAM:-2048M}"
   cpus="${RATAN_VM_CPUS:-2}"
 
-  if is_running "${PID_FILE}"; then
+  if [[ ! "$accel" =~ ^[a-z][a-z0-9,:=-]*$ ]]; then
+    echo "ERROR: Invalid QEMU_ACCEL '${accel}'." >&2
+    exit 1
+  fi
+  if [[ ! "$ram" =~ ^[1-9][0-9]*[KMGkmg]?$ ]]; then
+    echo "ERROR: Invalid RATAN_VM_RAM '${ram}' (e.g. 2048M, 4G)." >&2
+    exit 1
+  fi
+  if [[ ! "$cpus" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: Invalid RATAN_VM_CPUS '${cpus}'." >&2
+    exit 1
+  fi
+
+  case "$mode" in
+    alpine|ratansec) ;;
+    iso)
+      [[ -n "$custom_iso" && -f "$custom_iso" ]] || { echo "Custom ISO not found: $custom_iso" >&2; exit 2; }
+      ;;
+    *)
+      echo "Unknown boot mode: $mode (use: alpine | ratansec | iso <path>)" >&2
+      exit 1
+      ;;
+  esac
+
+  if is_running "${PID_FILE}" "qemu"; then
     echo "VM already running (PID $(cat "${PID_FILE}"))."
     cmd_status
     return 0
   fi
 
-  local qemu_args=(-M pc -accel "$accel" -m "$ram" -smp "$cpus" -vga std -vnc :0 -daemonize -pidfile "${PID_FILE}" -D "${LOG_FILE}")
-  qemu_args+=(-netdev "user,id=net0,hostfwd=tcp::${SSH_PORT}-:22,hostfwd=tcp::${COCKPIT_PORT}-:8000" -device "virtio-net-pci,netdev=net0")
+  ensure_vm_dir
+
+  local qemu_host vnc_listen novnc_listen vnc_target
+  qemu_host="$(normalize_addr_host "${BIND_HOST}")"
+  vnc_listen="$(format_host_port "${qemu_host}" "0")"
+  novnc_listen="$(format_host_port "${qemu_host}" "${NOVNC_PORT}")"
+  if [[ "${qemu_host}" == "0.0.0.0" ]]; then
+    vnc_target="127.0.0.1:5900"
+  elif [[ "${qemu_host}" == "::" ]]; then
+    vnc_target="[::1]:5900"
+  else
+    vnc_target="$(format_host_port "${qemu_host}" "5900")"
+  fi
+
+  if ! is_loopback_host "${BIND_HOST}"; then
+    echo "WARNING: RATAN_VM_BIND_HOST='${BIND_HOST}' is non-loopback; VM ports (VNC/SSH/Cockpit/noVNC) may be exposed on the network!" >&2
+  fi
+
+  local hostfwd_addr
+  if [[ "$qemu_host" == *:* ]]; then
+    hostfwd_addr="[${qemu_host}]"
+  else
+    hostfwd_addr="${qemu_host}"
+  fi
+
+  local -a qemu_args=(
+    -M pc
+    -accel "$accel"
+    -m "$ram"
+    -smp "$cpus"
+    -vga std
+    -vnc "$vnc_listen"
+    -daemonize
+    -pidfile "${PID_FILE}"
+    -D "${LOG_FILE}"
+    -netdev "user,id=net0,hostfwd=tcp:${hostfwd_addr}:${SSH_PORT}-:22,hostfwd=tcp:${hostfwd_addr}:${COCKPIT_PORT}-:8000"
+    -device "virtio-net-pci,netdev=net0"
+  )
 
   case "$mode" in
     alpine)
@@ -94,54 +548,54 @@ cmd_start() {
       qemu_args+=(-drive "file=${qcow},if=virtio")
       ;;
     iso)
-      local custom_iso="${2:-}"
-      [[ -f "$custom_iso" ]] || { echo "Custom ISO not found: $custom_iso" >&2; exit 2; }
       ensure_disk
       qemu_args+=(-cdrom "$custom_iso" -drive "file=${DISK_IMG},if=virtio" -boot order=dc)
       ;;
-    *)
-      echo "Unknown boot mode: $mode (use: alpine | ratansec | iso <path>)" >&2
-      exit 1
-      ;;
   esac
 
-  echo "Booting VM ($mode, accel=$accel, ram=$ram, cpus=$cpus)..."
+  echo "Booting VM ($mode, accel=$accel, ram=$ram, cpus=$cpus, bind=${BIND_HOST})..."
   qemu-system-x86_64 "${qemu_args[@]}"
 
-  if ! is_running "${NOVNC_PID}"; then
-    websockify -D --web=/usr/share/novnc/ "${NOVNC_PORT}" localhost:5900 >/dev/null 2>&1 || true
-    pgrep -f "websockify.*${NOVNC_PORT}" | head -n 1 > "${NOVNC_PID}" || true
+  if ! is_running "${NOVNC_PID}" "websockify"; then
+    local ws_pid
+    nohup websockify --web=/usr/share/novnc/ "${novnc_listen}" "${vnc_target}" >>"${NOVNC_LOG}" 2>&1 </dev/null &
+    ws_pid=$!
+    echo "$ws_pid" > "${NOVNC_PID}"
+    disown "$ws_pid" 2>/dev/null || true
   fi
   cmd_status
 }
 
 cmd_stop() {
-  for p in "${PID_FILE}" "${NOVNC_PID}"; do
-    if is_running "$p"; then
-      kill "$(cat "$p")" 2>/dev/null || true
-    fi
-    rm -f "$p"
-  done
+  stop_pid_file "${PID_FILE}" "qemu" "QEMU"
+  stop_pid_file "${NOVNC_PID}" "websockify" "noVNC"
   echo "VM and noVNC stopped."
 }
 
 cmd_status() {
-  if is_running "${PID_FILE}"; then
+  local display_host
+  display_host="$(normalize_addr_host "${BIND_HOST}")"
+  if [[ "$display_host" == *:* ]]; then
+    display_host="[${display_host}]"
+  fi
+  if is_running "${PID_FILE}" "qemu"; then
     echo "QEMU   : running (PID $(cat "${PID_FILE}"))"
   else
     echo "QEMU   : stopped"
   fi
-  if is_running "${NOVNC_PID}"; then
-    echo "noVNC  : http://localhost:${NOVNC_PORT}/vnc.html"
+  if is_running "${NOVNC_PID}" "websockify"; then
+    echo "noVNC  : http://${display_host}:${NOVNC_PORT}/vnc.html"
   else
     echo "noVNC  : stopped"
   fi
-  echo "SSH    : ssh -p ${SSH_PORT} root@localhost (once SSH enabled inside VM)"
-  echo "Cockpit: http://localhost:${COCKPIT_PORT} (when RatanSec OS cockpit is active)"
+  echo "Bind   : ${BIND_HOST}"
+  echo "SSH    : ssh -p ${SSH_PORT} ${SSH_USER}@${display_host} (once SSH enabled inside VM)"
+  echo "Cockpit: http://${display_host}:${COCKPIT_PORT} (when RatanSec OS cockpit is active)"
 }
 
 cmd_doctor() {
   echo "vmctl host check:"
+  local tool
   for tool in qemu-system-x86_64 qemu-img websockify curl ssh; do
     if command -v "$tool" >/dev/null 2>&1; then
       echo "  [OK] $tool"
@@ -150,37 +604,131 @@ cmd_doctor() {
     fi
   done
   echo "  [ACCEL] $(detect_accel)"
+  echo "  [BIND]  ${BIND_HOST}"
   echo "  [DISK]  ${DISK_IMG} ($( [[ -f "${DISK_IMG}" ]] && echo exists || echo "not created yet" ))"
 }
 
 cmd_snapshot() {
-  ensure_disk
   local sub="${1:-list}"
-  local name="${2:-baseline}"
+  local name="${2:-}"
   case "$sub" in
-    list) qemu-img snapshot -l "${DISK_IMG}" ;;
-    create) qemu-img snapshot -c "$name" "${DISK_IMG}" && echo "Snapshot created: $name" ;;
-    restore) qemu-img snapshot -a "$name" "${DISK_IMG}" && echo "Snapshot restored: $name" ;;
-    delete) qemu-img snapshot -d "$name" "${DISK_IMG}" && echo "Snapshot deleted: $name" ;;
-    *) echo "Usage: vmctl snapshot <list|create|restore|delete> [name]" >&2; exit 1 ;;
+    list)
+      if [[ ! -f "${DISK_IMG}" ]]; then
+        echo "No disk image at ${DISK_IMG} (no snapshots yet)."
+        return 0
+      fi
+      qemu-img snapshot -l "${DISK_IMG}"
+      ;;
+    create|restore|delete)
+      if [[ -z "$name" || "$name" == -* || "$name" == "." || "$name" == ".." || ! "$name" =~ ^[A-Za-z0-9._-]{1,64}$ ]]; then
+        echo "ERROR: Invalid snapshot name '${name}' (must match ^[A-Za-z0-9._-]{1,64}\$ and not start with '-')." >&2
+        exit 1
+      fi
+      if is_running "${PID_FILE}" "qemu"; then
+        echo "ERROR: Cannot ${sub} snapshot while QEMU is running. Run 'vmctl stop' first." >&2
+        exit 1
+      fi
+      case "$sub" in
+        create)
+          ensure_disk
+          qemu-img snapshot -c "$name" "${DISK_IMG}" && echo "Snapshot created: $name"
+          ;;
+        restore)
+          [[ -f "${DISK_IMG}" ]] || { echo "ERROR: Disk image not found: ${DISK_IMG}" >&2; exit 2; }
+          qemu-img snapshot -a "$name" "${DISK_IMG}" && echo "Snapshot restored: $name"
+          ;;
+        delete)
+          [[ -f "${DISK_IMG}" ]] || { echo "ERROR: Disk image not found: ${DISK_IMG}" >&2; exit 2; }
+          qemu-img snapshot -d "$name" "${DISK_IMG}" && echo "Snapshot deleted: $name"
+          ;;
+      esac
+      ;;
+    *)
+      echo "Usage: vmctl snapshot <list|create|restore|delete> [name]" >&2
+      exit 1
+      ;;
   esac
 }
 
 cmd_verify() {
-  local target="${1:-}"
-  local expected="${2:-}"
-  [[ -f "$target" ]] || { echo "File not found: $target" >&2; exit 2; }
-  local actual
-  actual="$(sha256sum "$target" | awk '{print $1}')"
-  echo "SHA-256: $actual  $target"
-  if [[ -n "$expected" && "$actual" != "$expected" ]]; then
-    echo "CHECKSUM MISMATCH! expected=$expected" >&2
-    exit 3
+  local target=""
+  local expected=""
+  local manifest=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --manifest)
+        [[ $# -ge 2 ]] || { echo "ERROR: --manifest requires a file path." >&2; exit 2; }
+        manifest="$2"
+        shift 2
+        ;;
+      --)
+        shift
+        if [[ $# -gt 0 && -z "$target" ]]; then
+          target="$1"
+          shift
+        fi
+        if [[ $# -gt 0 && -z "$expected" ]]; then
+          expected="$1"
+          shift
+        fi
+        ;;
+      *)
+        if [[ -z "$target" ]]; then
+          target="$1"
+        elif [[ -z "$expected" ]]; then
+          expected="$1"
+        else
+          echo "Usage: vmctl verify <file> [expected-sha256 | --manifest <SHA256SUMS.txt>]" >&2
+          exit 2
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  if [[ -z "$target" ]]; then
+    echo "Usage: vmctl verify <file> [expected-sha256 | --manifest <SHA256SUMS.txt>]" >&2
+    exit 2
   fi
+
+  verify_file_checksum "$target" "$expected" "$manifest" "$(basename "$target")"
 }
 
 cmd_ssh() {
-  exec ssh -o StrictHostKeyChecking="${RATAN_SSH_STRICT:-accept-new}" -o IdentitiesOnly=yes -p "${SSH_PORT}" root@localhost "$@"
+  validate_port "SSH" "${SSH_PORT}" || exit 1
+  validate_bind_host "${BIND_HOST}" || exit 1
+
+  case "${SSH_STRICT}" in
+    yes|ask|accept-new) ;;
+    *)
+      echo "ERROR: Invalid RATAN_SSH_STRICT '${SSH_STRICT}' (allowed: yes, ask, accept-new)." >&2
+      exit 1
+      ;;
+  esac
+
+  if [[ ! "${SSH_USER}" =~ ^[A-Za-z_][A-Za-z0-9._-]{0,31}$ ]]; then
+    echo "ERROR: Invalid RATAN_SSH_USER '${SSH_USER}'." >&2
+    exit 1
+  fi
+
+  local ssh_host
+  if [[ "${BIND_HOST}" == "0.0.0.0" ]]; then
+    ssh_host="127.0.0.1"
+  elif [[ "${BIND_HOST}" == "::" ]]; then
+    ssh_host="::1"
+  else
+    ssh_host="${BIND_HOST}"
+  fi
+
+  ensure_vm_dir
+  exec ssh \
+    -o "StrictHostKeyChecking=${SSH_STRICT}" \
+    -o "UserKnownHostsFile=${KNOWN_HOSTS_FILE}" \
+    -o "IdentitiesOnly=yes" \
+    -p "${SSH_PORT}" \
+    "${SSH_USER}@${ssh_host}" \
+    -- "$@"
 }
 
 cmd_logs() {
@@ -199,42 +747,59 @@ Official Ratan OS & RatanSec Releases (vmctl v${VMCTL_VERSION}):
   lite-gui   ${RATAN_GUI_ISO_URL}
   cli-iso    ${RATAN_CLI_ISO_URL}
   cli-qcow2  ${RATAN_CLI_QCOW2_URL}
-  toolkit    https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/ratan-os-1.4.1-scripts.zip
+  toolkit    ${RATAN_TOOLKIT_ZIP_URL}
 Download hub: https://ratan-patel.github.io/downloads.html
 EOF
 }
 
 cmd_checksums() {
   cat <<EOF
-Official SHA-256 Manifests (verify downloads with: sha256sum -c SHA256SUMS.txt):
+Official SHA-256 Manifests (verify downloads with: vmctl verify <file> --manifest <SHA256SUMS.txt>):
   ratansec-os   https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/ratansec-os-image-v1.0.0/SHA256SUMS.txt
-  ratan-os-cli  https://github.com/Ratan-patel/ratan-os/releases/download/v1.3.0/SHA256SUMS
+  ratan-os-cli  https://github.com/Ratan-patel/ratan-os/releases/download/${RATAN_LITE_TAG}/SHA256SUMS
   ratan-os-ai   https://github.com/Ratan-patel/ratan-os/releases/download/v1.2.0/SHA256SUMS
   ratan-os-1.4  https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/SHA256SUMS.txt
+  ratan-os-vm   ${RATAN_VM_SUMS_URL}
 EOF
 }
 
 cmd_portcheck() {
-  python3 - "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
-import socket, sys
-for label, port in zip(("ssh", "cockpit", "novnc"), map(int, sys.argv[1:4])):
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+  validate_port "SSH" "${SSH_PORT}" || exit 1
+  validate_port "Cockpit" "${COCKPIT_PORT}" || exit 1
+  validate_port "noVNC" "${NOVNC_PORT}" || exit 1
+  validate_bind_host "${BIND_HOST}" || exit 1
+  local probe_host
+  probe_host="$(normalize_addr_host "${BIND_HOST}")"
+  if [[ "$probe_host" == "0.0.0.0" ]]; then
+    probe_host="127.0.0.1"
+  elif [[ "$probe_host" == "::" ]]; then
+    probe_host="::1"
+  fi
+  python3 - "$probe_host" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
+import ipaddress, socket, sys
+host = sys.argv[1]
+family = socket.AF_INET6 if ipaddress.ip_address(host).version == 6 else socket.AF_INET
+for label, port in zip(("ssh", "cockpit", "novnc"), map(int, sys.argv[2:5])):
+    with socket.socket(family, socket.SOCK_STREAM) as s:
         s.settimeout(0.25)
-        busy = s.connect_ex(("127.0.0.1", port)) == 0
-    print(f"{label:8s} :{port:<5d} {'IN_USE' if busy else 'FREE'}")
+        busy = s.connect_ex((host, port)) == 0
+    print(f"{label:8s} {host}:{port:<5d} {'IN_USE' if busy else 'FREE'}")
 PY
 }
 
 cmd_info() {
   local mode="${1:-text}"
+  validate_port "SSH" "${SSH_PORT}" || exit 1
+  validate_port "Cockpit" "${COCKPIT_PORT}" || exit 1
+  validate_port "noVNC" "${NOVNC_PORT}" || exit 1
   local accel disk_state
   accel="$(detect_accel)"
   disk_state="missing"
   [[ -f "${DISK_IMG}" ]] && disk_state="$(du -h "${DISK_IMG}" | awk '{print $1}')"
   if [[ "$mode" == "--json" ]]; then
-    python3 - "$VMCTL_VERSION" "$accel" "$VM_DIR" "$DISK_IMG" "$disk_state" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
+    python3 - "$VMCTL_VERSION" "$accel" "$VM_DIR" "$DISK_IMG" "$disk_state" "$BIND_HOST" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
 import json, os, platform, sys
-v, accel, vdir, disk, dstate, sp, cp, np = sys.argv[1:9]
+v, accel, vdir, disk, dstate, bhost, sp, cp, np = sys.argv[1:10]
 print(json.dumps({
     "tool": "vmctl",
     "version": v,
@@ -244,47 +809,83 @@ print(json.dumps({
     "vm_dir": vdir,
     "disk": disk,
     "disk_usage": dstate,
+    "bind_host": bhost,
     "ports": {"ssh": int(sp), "cockpit": int(cp), "novnc": int(np)},
 }, indent=2))
 PY
   else
     echo "vmctl ${VMCTL_VERSION} | arch=$(uname -m) | cpus=$(nproc 2>/dev/null || echo ?) | accel=${accel}"
-    echo "dir=${VM_DIR} | disk=${disk_state} | ports=ssh:${SSH_PORT},cockpit:${COCKPIT_PORT},novnc:${NOVNC_PORT}"
+    echo "dir=${VM_DIR} | disk=${disk_state} | bind=${BIND_HOST} | ports=ssh:${SSH_PORT},cockpit:${COCKPIT_PORT},novnc:${NOVNC_PORT}"
   fi
-}
-
-validate_https_url() {
-  local url="$1"
-  python3 - "$url" <<'PY'
-import ipaddress, sys
-from urllib.parse import urlsplit
-u = sys.argv[1].strip()
-p = urlsplit(u)
-if p.scheme != "https":
-    raise SystemExit(f"BLOCKED: only https:// download URLs allowed (got {p.scheme!r})")
-if p.username or p.password:
-    raise SystemExit("BLOCKED: embedded credentials not allowed in URL")
-h = (p.hostname or "").lower().rstrip(".")
-if h in ("localhost", "0.0.0.0", "::1", "metadata.google.internal", "169.254.169.254") or h.endswith((".local", ".internal")):
-    raise SystemExit(f"BLOCKED: private/metadata host refused ({h})")
-try:
-    ip = ipaddress.ip_address(h)
-    mapped = getattr(ip, "ipv4_mapped", None) or ip
-    if mapped.is_private or mapped.is_loopback or mapped.is_link_local or mapped.is_reserved:
-        raise SystemExit(f"BLOCKED: non-public IP refused ({h})")
-except ValueError:
-    pass
-PY
 }
 
 cmd_harden_check() {
-  local mode="${1:-text}"
-  local accel pqc_ssh disk_perm vmdir_perm is_root
+  local fmt="text"
+  local strict="false"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json)
+        if [[ "$fmt" == "sarif" ]]; then
+          echo "ERROR: Choose only one of --json or --sarif." >&2
+          exit 1
+        fi
+        fmt="json"
+        shift
+        ;;
+      --sarif)
+        if [[ "$fmt" == "json" ]]; then
+          echo "ERROR: Choose only one of --json or --sarif." >&2
+          exit 1
+        fi
+        fmt="sarif"
+        shift
+        ;;
+      --strict)
+        strict="true"
+        shift
+        ;;
+      *)
+        echo "Usage: vmctl harden-check [--json|--sarif] [--strict]" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  local accel running_accel pqc_mlkem pqc_sntrup eff_kex eff_mlkem eff_sntrup disk_perm vmdir_perm kh_perm is_root
   accel="$(detect_accel)"
-  pqc_ssh="false"
-  if command -v ssh >/dev/null 2>&1 && ssh -Q kex 2>/dev/null | grep -qiE 'mlkem|sntrup761'; then
-    pqc_ssh="true"
+  running_accel="$(detect_running_vm_accel)"
+  pqc_mlkem="false"
+  pqc_sntrup="false"
+  eff_kex=""
+  eff_mlkem="false"
+  eff_sntrup="false"
+
+  if command -v ssh >/dev/null 2>&1; then
+    local kex_out
+    kex_out="$(ssh -Q kex 2>/dev/null || true)"
+    if [[ "${kex_out,,}" == *"mlkem"* ]]; then
+      pqc_mlkem="true"
+    fi
+    if [[ "${kex_out,,}" == *"sntrup761"* ]]; then
+      pqc_sntrup="true"
+    fi
+    local eff_out
+    eff_out="$(ssh -G localhost 2>/dev/null || true)"
+    while IFS= read -r line; do
+      if [[ "${line,,}" == kexalgorithms\ * ]]; then
+        eff_kex="${line#* }"
+        break
+      fi
+    done <<< "$eff_out"
+    if [[ "${eff_kex,,}" == *"mlkem"* ]]; then
+      eff_mlkem="true"
+    fi
+    if [[ "${eff_kex,,}" == *"sntrup761"* ]]; then
+      eff_sntrup="true"
+    fi
   fi
+
   disk_perm="missing"
   if [[ -f "${DISK_IMG}" ]]; then
     disk_perm="$(stat -c '%a' "${DISK_IMG}" 2>/dev/null || echo unknown)"
@@ -293,62 +894,446 @@ cmd_harden_check() {
   if [[ -d "${VM_DIR}" ]]; then
     vmdir_perm="$(stat -c '%a' "${VM_DIR}" 2>/dev/null || echo unknown)"
   fi
+  kh_perm="missing"
+  if [[ -f "${KNOWN_HOSTS_FILE}" ]]; then
+    kh_perm="$(stat -c '%a' "${KNOWN_HOSTS_FILE}" 2>/dev/null || echo unknown)"
+  fi
   is_root="false"
   [[ "$(id -u)" -eq 0 ]] && is_root="true"
-  if [[ "$mode" == "--json" ]]; then
-    python3 - "$VMCTL_VERSION" "$accel" "$pqc_ssh" "$disk_perm" "$vmdir_perm" "$is_root" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY'
-import json, sys
-v, accel, pqc, dperm, vperm, root, sp, cp, np = sys.argv[1:10]
+
+  local rc=0
+  python3 - "$fmt" "$strict" "$VMCTL_VERSION" "$accel" "$running_accel" \
+    "$pqc_mlkem" "$pqc_sntrup" "$eff_mlkem" "$eff_sntrup" \
+    "$disk_perm" "$vmdir_perm" "$kh_perm" "$is_root" \
+    "$VM_DIR" "$DISK_IMG" "$KNOWN_HOSTS_FILE" "$BIND_HOST" "$SSH_STRICT" \
+    "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" <<'PY' || rc=$?
+import ipaddress, json, os, pathlib, sys
+
+(
+    fmt, strict, v, accel, running_accel,
+    pqc_mlkem_s, pqc_sntrup_s, eff_mlkem_s, eff_sntrup_s,
+    dperm, vperm, khperm, root_s,
+    vdir, disk_img, kh_file, bhost, ssh_strict,
+    sp_s, cp_s, np_s,
+) = sys.argv[1:22]
+
+pqc_mlkem = pqc_mlkem_s == "true"
+pqc_sntrup = pqc_sntrup_s == "true"
+eff_mlkem = eff_mlkem_s == "true"
+eff_sntrup = eff_sntrup_s == "true"
+pqc_any = pqc_mlkem or pqc_sntrup
+eff_pqc_any = eff_mlkem or eff_sntrup
+is_root = root_s == "true"
+
+def parse_octal(mode_str):
+    if mode_str in ("missing", "unknown", ""):
+        return None
+    try:
+        return int(mode_str, 8)
+    except ValueError:
+        return None
+
+def safe_int_port(val):
+    if not val.isdigit() or val.startswith("0"):
+        return None
+    n = int(val)
+    return n if 1 <= n <= 65535 else None
+
+def check_loopback(host):
+    if host == "localhost":
+        return True, True
+    if not host or "%" in host:
+        return False, False
+    try:
+        ip = ipaddress.ip_address(host)
+        return True, bool(ip.is_loopback)
+    except ValueError:
+        return False, False
+
+def to_uri(path_str):
+    if path_str.startswith("/"):
+        return pathlib.Path(path_str).as_uri()
+    return path_str
+
+RULES = {
+    "VMCTL-RUN-AS-ROOT": {
+        "name": "RunningAsRoot",
+        "shortDescription": "vmctl is running as root",
+        "help": "Run vmctl as an unprivileged user to limit blast radius from QEMU or guest escapes.",
+        "security_severity": "7.8",
+        "tags": ["security", "CIS Linux 5.x", "MITRE:T1068"],
+    },
+    "VMCTL-BIND-NON-LOOPBACK": {
+        "name": "NonLoopbackBindHost",
+        "shortDescription": "VM forwarded ports bound to a non-loopback or invalid address",
+        "help": "Set RATAN_VM_BIND_HOST=127.0.0.1 (or ::1) so VNC, noVNC, Cockpit, and SSH are not exposed to untrusted networks.",
+        "security_severity": "8.1",
+        "tags": ["security", "CIS Linux 3.x", "MITRE:T1021.004"],
+    },
+    "VMCTL-SSH-STRICT-INVALID": {
+        "name": "WeakOrInvalidSshStrictMode",
+        "shortDescription": "RATAN_SSH_STRICT disables or misconfigures host key verification",
+        "help": "Set RATAN_SSH_STRICT to 'yes', 'ask', or 'accept-new' to mitigate SSH MITM attacks.",
+        "security_severity": "7.5",
+        "tags": ["security", "CIS Linux 5.2", "MITRE:T1021.004"],
+    },
+    "VMCTL-INVALID-PORT": {
+        "name": "InvalidForwardedPort",
+        "shortDescription": "Configured forwarded port is outside valid range 1..65535",
+        "help": "Set RATAN_SSH_PORT, RATAN_COCKPIT_PORT, and RATAN_NOVNC_PORT to valid integers between 1 and 65535.",
+        "security_severity": "7.0",
+        "tags": ["security", "configuration"],
+    },
+    "VMCTL-VMDIR-PERMS": {
+        "name": "PermissiveVmDirectory",
+        "shortDescription": "VM working directory allows group or world access",
+        "help": "Run chmod 700 on RATAN_VM_DIR to protect VM disks, logs, PID files, and known_hosts.",
+        "security_severity": "6.5",
+        "tags": ["security", "CIS Linux 6.1", "MITRE:T1552.001"],
+    },
+    "VMCTL-DISK-PERMS": {
+        "name": "PermissiveDiskImage",
+        "shortDescription": "VM disk image allows group or world access",
+        "help": "Run chmod 600 on the qcow2 disk image to prevent unauthorized local reads or tampering.",
+        "security_severity": "7.3",
+        "tags": ["security", "CIS Linux 6.1", "MITRE:T1552.001"],
+    },
+    "VMCTL-KNOWN-HOSTS-PERMS": {
+        "name": "PermissiveKnownHosts",
+        "shortDescription": "Dedicated known_hosts file allows group or world access",
+        "help": "Run chmod 600 on RATAN_VM_DIR/known_hosts.",
+        "security_severity": "5.3",
+        "tags": ["security", "CIS Linux 5.2", "MITRE:T1552.001"],
+    },
+    "VMCTL-PQC-KEX-ABSENT": {
+        "name": "NoPqcSshKex",
+        "shortDescription": "Host OpenSSH does not advertise hybrid post-quantum KEX",
+        "help": "Upgrade OpenSSH to 9.6+ (sntrup761) or 9.9+/10.x (FIPS 203 mlkem768x25519-sha256).",
+        "security_severity": "4.0",
+        "tags": ["security", "PQC", "MITRE:T1021.004"],
+    },
+    "VMCTL-PQC-MLKEM-ABSENT": {
+        "name": "NoMlKemSshKex",
+        "shortDescription": "Host OpenSSH lacks FIPS 203 mlkem768x25519-sha256 KEX (sntrup761 present)",
+        "help": "Upgrade OpenSSH to 9.9+ when available to gain FIPS 203 ML-KEM hybrid key exchange.",
+        "security_severity": "2.5",
+        "tags": ["security", "PQC", "FIPS-203", "MITRE:T1021.004"],
+    },
+    "VMCTL-PQC-KEX-DISABLED": {
+        "name": "PqcSshKexDisabledInConfig",
+        "shortDescription": "Host supports PQC SSH KEX, but effective ssh -G localhost config disables it",
+        "help": "Remove restrictive KexAlgorithms overrides in ~/.ssh/config or /etc/ssh/ssh_config.",
+        "security_severity": "5.5",
+        "tags": ["security", "PQC", "MITRE:T1021.004"],
+    },
+    "VMCTL-UNVERIFIED-IMAGES": {
+        "name": "UnverifiedImageArtifacts",
+        "shortDescription": "Downloaded OS image lacks a companion SHA256SUMS or .sha256 manifest in VM_DIR",
+        "help": "Verify OS images with 'vmctl verify <file> --manifest <SHA256SUMS.txt>' before booting.",
+        "security_severity": "3.5",
+        "tags": ["security", "supply-chain"],
+    },
+}
+
 score = 100
+findings = []
 recs = [
-    "Use SSH keys with IdentitiesOnly=yes and verify SHA-256 via 'vmctl verify' before booting ISOs.",
-    "Keep noVNC/Cockpit forwarded ports private (localhost/Codespaces auth only).",
+    "Use SSH keys with IdentitiesOnly=yes and verify SHA-256 via 'vmctl verify --manifest' before booting ISOs.",
+    "Keep noVNC/Cockpit/SSH bound to 127.0.0.1 (Codespaces/SSH tunnel auth only).",
 ]
-if pqc != "true":
-    score -= 10
-    recs.append("Upgrade OpenSSH to enable hybrid PQC KEX (mlkem768x25519-sha256).")
-if root == "true":
-    score -= 20
-    recs.append("Avoid running vmctl as root; use an unprivileged user.")
-if dperm not in ("missing", "unknown") and int(dperm[-1]) != 0:
-    score -= 15
-    recs.append(f"Restrict disk permissions (chmod 600) — currently {dperm}.")
-if vperm not in ("missing", "unknown") and int(vperm[-1]) != 0:
-    score -= 10
-    recs.append(f"Restrict VM directory permissions (chmod 700) — currently {vperm}.")
-print(json.dumps({
-    "tool": "vmctl",
-    "version": v,
-    "check": "harden-check",
-    "accel": accel,
-    "host_pqc_ssh_kex": pqc == "true",
-    "running_as_root": root == "true",
-    "vm_dir_mode": vperm,
-    "disk_mode": dperm,
-    "hardening_score": max(0, score),
-    "loopback_defaults": {"ssh": int(sp), "cockpit": int(cp), "novnc": int(np)},
-    "recommendations": recs,
-}, indent=2))
+
+def add_finding(rule_id, severity, message, remediation, location, penalty):
+    global score
+    score -= penalty
+    level = {"high": "error", "medium": "warning", "low": "note"}.get(severity, "note")
+    rule = RULES[rule_id]
+    findings.append({
+        "id": rule_id,
+        "severity": severity,
+        "sarif_level": level,
+        "title": rule["shortDescription"],
+        "message": message,
+        "remediation": remediation,
+        "standard": rule["tags"][1] if len(rule["tags"]) > 1 else "security",
+        "mitre_attack": next((t.split(":", 1)[1] for t in rule["tags"] if t.startswith("MITRE:")), ""),
+        "location": location,
+    })
+    recs.append(remediation)
+
+if is_root:
+    add_finding(
+        "VMCTL-RUN-AS-ROOT",
+        "high",
+        "vmctl is executing as UID 0 (root).",
+        "Avoid running vmctl as root; use an unprivileged user account.",
+        "bin/vmctl",
+        20,
+    )
+
+bind_valid, bind_loopback = check_loopback(bhost)
+if not bind_valid or not bind_loopback:
+    add_finding(
+        "VMCTL-BIND-NON-LOOPBACK",
+        "high",
+        f"RATAN_VM_BIND_HOST='{bhost}' is {'invalid' if not bind_valid else 'non-loopback'}.",
+        "Set RATAN_VM_BIND_HOST=127.0.0.1 (or ::1).",
+        "bin/vmctl",
+        25,
+    )
+
+if ssh_strict not in ("yes", "ask", "accept-new"):
+    add_finding(
+        "VMCTL-SSH-STRICT-INVALID",
+        "high",
+        f"RATAN_SSH_STRICT='{ssh_strict}' is unsafe or unsupported.",
+        "Set RATAN_SSH_STRICT to 'yes', 'ask', or 'accept-new'.",
+        "bin/vmctl",
+        20,
+    )
+
+ports_parsed = {
+    "ssh": safe_int_port(sp_s),
+    "cockpit": safe_int_port(cp_s),
+    "novnc": safe_int_port(np_s),
+}
+for pname, pval in ports_parsed.items():
+    if pval is None:
+        raw_p = {"ssh": sp_s, "cockpit": cp_s, "novnc": np_s}[pname]
+        add_finding(
+            "VMCTL-INVALID-PORT",
+            "high",
+            f"Port '{pname}' value '{raw_p}' is invalid (expected 1..65535).",
+            f"Set a valid port (1..65535) for {pname}.",
+            "bin/vmctl",
+            15,
+        )
+
+vmode = parse_octal(vperm)
+if vmode is not None and (vmode & 0o077) != 0:
+    sev = "high" if (vmode & 0o007) != 0 else "medium"
+    pen = 15 if sev == "high" else 10
+    add_finding(
+        "VMCTL-VMDIR-PERMS",
+        sev,
+        f"VM directory '{vdir}' has mode {vperm} (group/world bits set).",
+        f"chmod 700 {vdir}",
+        vdir,
+        pen,
+    )
+
+dmode = parse_octal(dperm)
+if dmode is not None and (dmode & 0o077) != 0:
+    sev = "high" if (dmode & 0o007) != 0 else "medium"
+    pen = 20 if sev == "high" else 15
+    add_finding(
+        "VMCTL-DISK-PERMS",
+        sev,
+        f"Disk image '{disk_img}' has mode {dperm} (group/world bits set).",
+        f"chmod 600 {disk_img}",
+        disk_img,
+        pen,
+    )
+
+khmode = parse_octal(khperm)
+if khmode is not None and (khmode & 0o077) != 0:
+    add_finding(
+        "VMCTL-KNOWN-HOSTS-PERMS",
+        "medium",
+        f"SSH known_hosts '{kh_file}' has mode {khperm} (group/world bits set).",
+        f"chmod 600 {kh_file}",
+        kh_file,
+        5,
+    )
+
+if not pqc_any:
+    add_finding(
+        "VMCTL-PQC-KEX-ABSENT",
+        "medium",
+        "OpenSSH does not support mlkem or sntrup761 hybrid PQC KEX.",
+        "Upgrade OpenSSH to enable hybrid PQC KEX (mlkem768x25519-sha256 or sntrup761x25519-sha512@openssh.com).",
+        "/etc/ssh/ssh_config",
+        10,
+    )
+else:
+    if not pqc_mlkem:
+        add_finding(
+            "VMCTL-PQC-MLKEM-ABSENT",
+            "low",
+            "OpenSSH supports sntrup761 hybrid PQC KEX, but FIPS 203 mlkem768x25519-sha256 is not present.",
+            "Upgrade to OpenSSH 9.9+ for FIPS 203 ML-KEM hybrid key exchange.",
+            "/etc/ssh/ssh_config",
+            5,
+        )
+    if not eff_pqc_any:
+        add_finding(
+            "VMCTL-PQC-KEX-DISABLED",
+            "medium",
+            "Host OpenSSH supports PQC KEX, but effective 'ssh -G localhost' kexalgorithms disables it.",
+            "Enable mlkem768x25519-sha256 or sntrup761x25519-sha512@openssh.com in ssh_config.",
+            "/etc/ssh/ssh_config",
+            10,
+        )
+
+unverified_images = []
+if os.path.isdir(vdir):
+    try:
+        entries = os.listdir(vdir)
+    except OSError:
+        entries = []
+    has_manifest = any(e.startswith("SHA256SUMS") for e in entries)
+    for e in sorted(entries):
+        if e.endswith((".iso", ".qcow2")) and e != os.path.basename(disk_img):
+            if not has_manifest and f"{e}.sha256" not in entries:
+                unverified_images.append(os.path.join(vdir, e))
+
+if unverified_images:
+    add_finding(
+        "VMCTL-UNVERIFIED-IMAGES",
+        "low",
+        f"Found {len(unverified_images)} OS image(s) without companion SHA256SUMS/.sha256 manifest in {vdir}.",
+        "Run 'vmctl verify <image> --manifest <SHA256SUMS.txt>' and store the manifest alongside images.",
+        unverified_images[0],
+        5,
+    )
+
+score = max(0, min(100, score))
+if score >= 90:
+    grade = "A"
+elif score >= 80:
+    grade = "B"
+elif score >= 70:
+    grade = "C"
+elif score >= 60:
+    grade = "D"
+else:
+    grade = "F"
+
+ports_out = {
+    "ssh": ports_parsed["ssh"] if ports_parsed["ssh"] is not None else sp_s,
+    "cockpit": ports_parsed["cockpit"] if ports_parsed["cockpit"] is not None else cp_s,
+    "novnc": ports_parsed["novnc"] if ports_parsed["novnc"] is not None else np_s,
+}
+
+if fmt == "json":
+    print(json.dumps({
+        "tool": "vmctl",
+        "version": v,
+        "check": "harden-check",
+        "accel": accel,
+        "running_vm_accel": running_accel,
+        "host_pqc_ssh_kex": pqc_any,
+        "host_pqc_ssh_kex_mlkem": pqc_mlkem,
+        "host_pqc_ssh_kex_sntrup761": pqc_sntrup,
+        "effective_ssh_kex_mlkem": eff_mlkem,
+        "effective_ssh_kex_sntrup761": eff_sntrup,
+        "bind_host": bhost,
+        "bind_is_loopback": bind_loopback,
+        "ssh_strict": ssh_strict,
+        "running_as_root": is_root,
+        "vm_dir_mode": vperm,
+        "disk_mode": dperm,
+        "known_hosts_mode": khperm,
+        "hardening_score": score,
+        "grade": grade,
+        "loopback_defaults": ports_out,
+        "findings": findings,
+        "recommendations": recs,
+    }, indent=2))
+elif fmt == "sarif":
+    sarif_rules = []
+    for rid, meta in RULES.items():
+        sarif_rules.append({
+            "id": rid,
+            "name": meta["name"],
+            "shortDescription": {"text": meta["shortDescription"]},
+            "help": {"text": meta["help"]},
+            "properties": {
+                "security-severity": meta["security_severity"],
+                "tags": meta["tags"],
+            },
+        })
+    sarif_results = []
+    for f in findings:
+        sarif_results.append({
+            "ruleId": f["id"],
+            "level": f["sarif_level"],
+            "message": {"text": f"{f['message']} Remediation: {f['remediation']}"},
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": to_uri(f["location"])}
+                    }
+                }
+            ],
+            "properties": {
+                "severity": f["severity"],
+                "standard": f["standard"],
+                "mitre_attack": f["mitre_attack"],
+            },
+        })
+    print(json.dumps({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "vmctl harden-check",
+                        "version": v,
+                        "informationUri": "https://github.com/Ratan-patel/ratan-os-vm",
+                        "rules": sarif_rules,
+                    }
+                },
+                "results": sarif_results,
+                "properties": {
+                    "hardening_score": score,
+                    "grade": grade,
+                    "accel": accel,
+                    "running_vm_accel": running_accel,
+                    "host_pqc_ssh_kex_mlkem": pqc_mlkem,
+                    "host_pqc_ssh_kex_sntrup761": pqc_sntrup,
+                    "effective_ssh_kex_mlkem": eff_mlkem,
+                    "effective_ssh_kex_sntrup761": eff_sntrup,
+                },
+            }
+        ],
+    }, indent=2))
+else:
+    print(f"vmctl {v} harden-check: score={score}/100 (grade {grade})")
+    print(f"  accel={accel} | running_vm_accel={running_accel} | running_as_root={str(is_root).lower()}")
+    print(f"  pqc_kex: mlkem={str(pqc_mlkem).lower()} (eff={str(eff_mlkem).lower()}) | sntrup761={str(pqc_sntrup).lower()} (eff={str(eff_sntrup).lower()})")
+    print(f"  bind_host={bhost} (loopback={str(bind_loopback).lower()}) | ssh_strict={ssh_strict}")
+    print(f"  vm_dir_mode={vperm} | disk_mode={dperm} | known_hosts_mode={khperm}")
+    print(f"  ports: ssh={sp_s}, cockpit={cp_s}, novnc={np_s}")
+    if findings:
+        print(f"  findings ({len(findings)}):")
+        for f in findings:
+            mitre = f" [{f['mitre_attack']}]" if f["mitre_attack"] else ""
+            print(f"    - [{f['severity'].upper()}] {f['id']}{mitre}: {f['message']}")
+    else:
+        print("  findings: none")
+    print("  tip: verify ISO/qcow2 SHA-256 via 'vmctl verify --manifest' before booting.")
+
+has_high = any(f["severity"] == "high" for f in findings)
+if strict == "true" and (score < 80 or has_high):
+    raise SystemExit(1)
 PY
-  else
-    echo "vmctl ${VMCTL_VERSION} harden-check:"
-    echo "  accel=${accel} | host_pqc_ssh_kex=${pqc_ssh} | running_as_root=${is_root}"
-    echo "  vm_dir_mode=${vmdir_perm} | disk_mode=${disk_perm}"
-    echo "  ports: ssh=${SSH_PORT}, cockpit=${COCKPIT_PORT}, novnc=${NOVNC_PORT}"
-    echo "  tip: verify ISO/qcow2 SHA-256 via 'vmctl verify' before booting."
-  fi
+  return "$rc"
 }
 
 cmd_env() {
-  cat <<EOF
-export RATAN_VM_DIR="${VM_DIR}"
-export RATAN_VM_RAM="${RAM:-2048M}"
-export RATAN_VM_CPUS="${CPUS:-2}"
-export RATAN_SSH_PORT="${SSH_PORT}"
-export RATAN_NOVNC_PORT="${NOVNC_PORT}"
-export RATAN_COCKPIT_PORT="${COCKPIT_PORT}"
-export QEMU_ACCEL="$(detect_accel)"
-EOF
+  local accel
+  accel="$(detect_accel)"
+  printf 'export RATAN_VM_DIR=%q\n' "${VM_DIR}"
+  printf 'export RATAN_VM_RAM=%q\n' "${RATAN_VM_RAM:-2048M}"
+  printf 'export RATAN_VM_CPUS=%q\n' "${RATAN_VM_CPUS:-2}"
+  printf 'export RATAN_VM_BIND_HOST=%q\n' "${BIND_HOST}"
+  printf 'export RATAN_SSH_PORT=%q\n' "${SSH_PORT}"
+  printf 'export RATAN_NOVNC_PORT=%q\n' "${NOVNC_PORT}"
+  printf 'export RATAN_COCKPIT_PORT=%q\n' "${COCKPIT_PORT}"
+  printf 'export RATAN_SSH_USER=%q\n' "${SSH_USER}"
+  printf 'export RATAN_SSH_STRICT=%q\n' "${SSH_STRICT}"
+  printf 'export QEMU_ACCEL=%q\n' "${QEMU_ACCEL:-$accel}"
 }
 
 cmd_check_iso() {
@@ -359,19 +1344,44 @@ cmd_check_iso() {
   fi
   python3 - "$f" <<'PY'
 import os, struct, sys
+
 p = sys.argv[1]
 sz = os.path.getsize(p)
-if sz < 20 * 2048:
+if sz < 18 * 2048:
     raise SystemExit("FAIL: file too small to be ISO 9660")
+
+pvd = None
+joliet = False
+saw_terminator = False
+max_vds = 128
+
 with open(p, "rb") as fh:
     fh.seek(16 * 2048)
-    pvd = fh.read(2048)
-    svd = fh.read(2048)
-if pvd[0] != 1 or pvd[1:6] != b"CD001":
+    for _ in range(max_vds):
+        vd = fh.read(2048)
+        if len(vd) < 2048:
+            raise SystemExit("FAIL: truncated volume descriptor (< 2048 bytes)")
+        if vd[1:6] != b"CD001":
+            raise SystemExit("FAIL: invalid ISO 9660 volume descriptor signature (expected CD001)")
+        vtype = vd[0]
+        if vtype == 1 and pvd is None:
+            pvd = vd
+        elif vtype == 2:
+            if vd[88:91] in (b"%/@", b"%/C", b"%/E"):
+                joliet = True
+        elif vtype == 255:
+            saw_terminator = True
+            break
+
+if pvd is None:
     raise SystemExit("FAIL: missing ISO 9660 PVD (CD001)")
+if not saw_terminator:
+    raise SystemExit("FAIL: missing ISO 9660 volume descriptor set terminator (type 255)")
+
 sectors = struct.unpack("<I", pvd[80:84])[0]
+if sectors == 0:
+    raise SystemExit("FAIL: invalid PVD volume space size (0 sectors)")
 vol = pvd[40:72].decode("ascii", "replace").strip()
-joliet = (svd[0] == 2 and svd[1:6] == b"CD001" and svd[88:91] == b"%/E")
 size_ok = (sz == sectors * 2048)
 print(f"ISO_OK volume={vol} sectors={sectors} size_match={size_ok} joliet={joliet}")
 if not size_ok:
@@ -380,9 +1390,58 @@ PY
 }
 
 cmd_download() {
-  local target="${1:-ratansec}"
-  local out_dir="${2:-${VM_DIR}}"
-  mkdir -p "${out_dir}"
+  local target=""
+  local out_dir=""
+  local expected_sha=""
+  local manifest=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --sha256)
+        [[ $# -ge 2 ]] || { echo "ERROR: --sha256 requires a 64-char hex value." >&2; exit 2; }
+        expected_sha="$2"
+        shift 2
+        ;;
+      --manifest)
+        [[ $# -ge 2 ]] || { echo "ERROR: --manifest requires a file path." >&2; exit 2; }
+        manifest="$2"
+        shift 2
+        ;;
+      --)
+        shift
+        while [[ $# -gt 0 ]]; do
+          if [[ -z "$target" ]]; then
+            target="$1"
+          elif [[ -z "$out_dir" ]]; then
+            out_dir="$1"
+          else
+            echo "Usage: vmctl download <target> [dir] [--sha256 <hex> | --manifest <SHA256SUMS.txt>]" >&2
+            exit 2
+          fi
+          shift
+        done
+        ;;
+      -*)
+        echo "ERROR: Unknown option '$1'." >&2
+        exit 2
+        ;;
+      *)
+        if [[ -z "$target" ]]; then
+          target="$1"
+        elif [[ -z "$out_dir" ]]; then
+          out_dir="$1"
+        else
+          echo "Usage: vmctl download <target> [dir] [--sha256 <hex> | --manifest <SHA256SUMS.txt>]" >&2
+          exit 2
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  target="${target:-ratansec}"
+  out_dir="${out_dir:-${VM_DIR}}"
+
   local url fname
   case "$target" in
     alpine)    url="${ALPINE_URL}"; fname="alpine-virt-3.21.0-x86_64.iso" ;;
@@ -390,14 +1449,24 @@ cmd_download() {
     lite-gui)  url="${RATAN_GUI_ISO_URL}"; fname="Ratan-OS-Lite-GUI-7.3-amd64.iso" ;;
     cli-iso)   url="${RATAN_CLI_ISO_URL}"; fname="Ratan-OS-7.3-Ethical-CLI-amd64.iso" ;;
     cli-qcow2) url="${RATAN_CLI_QCOW2_URL}"; fname="Ratan-OS-7.3-Ethical-CLI-amd64.qcow2" ;;
-    *) echo "Unknown image '$target' (use: alpine | ratansec | lite-gui | cli-iso | cli-qcow2)" >&2; exit 2 ;;
+    toolkit)   url="${RATAN_TOOLKIT_ZIP_URL}"; fname="ratan-os-1.4.1-scripts.zip" ;;
+    *)
+      echo "Unknown image '$target' (use: alpine | ratansec | lite-gui | cli-iso | cli-qcow2 | toolkit)" >&2
+      exit 2
+      ;;
   esac
+
   local dest="${out_dir}/${fname}"
   echo "Downloading ${fname} -> ${dest}"
-  validate_https_url "${url}"
-  curl -fL --proto "=https" --tlsv1.2 --retry 3 -C - -o "${dest}.part" "${url}"
-  mv -f "${dest}.part" "${dest}"
-  echo "SHA-256: $(sha256sum "${dest}")"
+  local -a dl_args=("$url" "$dest")
+  if [[ -n "$expected_sha" ]]; then
+    dl_args+=(--sha256 "$expected_sha")
+  fi
+  if [[ -n "$manifest" ]]; then
+    dl_args+=(--manifest "$manifest")
+  fi
+  download_file "${dl_args[@]}"
+  echo "SHA-256: $(sha256sum -- "${dest}")"
 }
 
 usage() {
@@ -405,33 +1474,36 @@ usage() {
 vmctl — Ratan OS Cloud VM Manager (v${VMCTL_VERSION})
 
 Usage:
-  vmctl start [alpine|ratansec|iso <path>]  Boot cloud VM + noVNC (port 6080)
-  vmctl stop                                Stop QEMU & websockify
-  vmctl status                              Show VM, noVNC, SSH & port status
-  vmctl doctor                              Check QEMU, KVM/TCG, websockify & disk
-  vmctl snapshot <list|create|restore|delete> [name]  Manage qcow2 snapshots
-  vmctl verify <file> [expected-sha256]     Verify ISO/qcow2 SHA-256 checksum
-  vmctl releases                            List official Ratan OS / RatanSec image URLs
-  vmctl checksums                           List official SHA256SUMS manifest URLs
-  vmctl portcheck                           Check if SSH/Cockpit/noVNC ports are free
-  vmctl harden-check [--json]               Check host PQC SSH KEX, perms & hardening tips
-  vmctl info [--json]                       Show host arch, accel, disk & port telemetry
-  vmctl env                                 Print shell exports for current VM config
-  vmctl check-iso <file>                    Verify ISO 9660 (CD001) & Joliet SVD headers
-  vmctl download <target> [dir]             Resume-capable download of OS ISO/qcow2
-  vmctl ssh [cmd...]                        Connect over forwarded SSH port
-  vmctl logs                                Tail QEMU logs
-  vmctl version                             Print vmctl version
-  vmctl help                                Show help
+  vmctl start [alpine|ratansec|iso <path>]               Boot cloud VM + noVNC (loopback default)
+  vmctl stop                                             Gracefully stop QEMU & websockify
+  vmctl status                                           Show VM, noVNC, SSH & bind status
+  vmctl doctor                                           Check QEMU, KVM/TCG, websockify & disk
+  vmctl snapshot <list|create|restore|delete> [name]     Manage qcow2 snapshots (stopped VM only)
+  vmctl verify <file> [sha256 | --manifest <file>]       Verify ISO/qcow2/zip SHA-256 checksum
+  vmctl releases                                         List official Ratan OS / RatanSec URLs
+  vmctl checksums                                        List official SHA256SUMS manifest URLs
+  vmctl portcheck                                        Check if SSH/Cockpit/noVNC ports are free
+  vmctl harden-check [--json|--sarif] [--strict]         Audit PQC SSH KEX, perms & vmctl posture
+  vmctl info [--json]                                    Show host arch, accel, disk & port telemetry
+  vmctl env                                              Print safely quoted shell exports
+  vmctl check-iso <file>                                 Verify ISO 9660 (CD001) & Joliet SVDs
+  vmctl download <target> [dir] [--sha256|--manifest]    Hardened HTTPS download of OS/toolkit assets
+  vmctl ssh [cmd...]                                     Connect over forwarded SSH port
+  vmctl logs                                             Tail QEMU logs
+  vmctl version                                          Print vmctl version
+  vmctl help                                             Show help
 
 Environment:
-  RATAN_VM_DIR     Working directory (default: /tmp/ratan-vm)
-  RATAN_VM_RAM     QEMU memory (default: 2048M)
-  RATAN_VM_CPUS    QEMU vCPUs (default: 2)
-  RATAN_SSH_PORT   Forwarded SSH port (default: 2222)
-  RATAN_NOVNC_PORT noVNC HTTP port (default: 6080)
-  RATAN_COCKPIT_PORT RatanSec Cockpit port (default: 8000)
-  QEMU_ACCEL       Force kvm or tcg (default: auto-detect /dev/kvm)
+  RATAN_VM_DIR        Working directory (default: /tmp/ratan-vm, created 0700 on mutate)
+  RATAN_VM_RAM        QEMU memory (default: 2048M)
+  RATAN_VM_CPUS       QEMU vCPUs (default: 2)
+  RATAN_VM_BIND_HOST  Bind host for VNC/noVNC/SSH/Cockpit (default: 127.0.0.1)
+  RATAN_SSH_PORT      Forwarded SSH port (default: 2222)
+  RATAN_NOVNC_PORT    noVNC HTTP port (default: 6080)
+  RATAN_COCKPIT_PORT  RatanSec Cockpit port (default: 8000)
+  RATAN_SSH_USER      SSH username (default: root)
+  RATAN_SSH_STRICT    StrictHostKeyChecking: yes|ask|accept-new (default: accept-new)
+  QEMU_ACCEL          Force kvm or tcg (default: auto-detect /dev/kvm)
 EOF
 }
 

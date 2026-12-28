@@ -1,6 +1,7 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src https://ratan-patel.vercel.app https://free-super-agent-ratan.vercel.app https://text.pollinations.ai https://api.llm7.io; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Ratan OS &amp; vmctl Hub</title><style>
-:root { --bg:#05080f; --card:#0d1424; --border:#1e2c4a; --txt:#e8f0ff; --dim:#8fa4c8; --accent:#00d4ff; --mint:#37f2a1; --amber:#ffaa33; --red:#ff5f7a; }
+:root { --bg:#05080f; --card:#0d1424; --border:#1e2c4a; --txt:#e8f0ff; --dim:#8fa4c8; --accent:#37f2a1; --mint:#37f2a1; --amber:#ffaa33; --red:#ff5f7a; }
 * { box-sizing:border-box; }
 body { margin:0; padding:14px 14px 36px; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--txt); line-height:1.45; }
 header { padding:14px; border:1px solid var(--border); border-radius:14px; background:linear-gradient(135deg,#0c1528,#070c16); margin-bottom:14px; }
@@ -26,7 +27,6 @@ pre, .code { background:#060a13; border:1px solid #18233a; border-radius:8px; pa
 .chip.active { border-color:var(--accent); color:var(--accent); background:#0d1e38; }
 .out { background:#04070e; border:1px solid #1f3359; border-radius:9px; padding:10px; font-family:ui-monospace,monospace; font-size:11.5px; color:#7cffcb; white-space:pre-wrap; min-height:42px; margin-top:6px; }
 footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
-:root{--accent:#37f2a1;}
 .ai-box{display:flex;flex-direction:column;gap:8px;min-height:260px}
 .ai-log{background:#04070e;border:1px solid #1f3359;border-radius:10px;padding:10px;max-height:360px;min-height:210px;overflow-y:auto;font-size:13px;line-height:1.5}
 .ai-msg{margin-bottom:9px;padding:8px 10px;border-radius:10px;white-space:pre-wrap;word-break:break-word}
@@ -34,24 +34,27 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
 .ai-msg.bot{background:#0c1628;border:1px solid #1e3154;color:#e8f0ff}
 .ai-msg .ai-meta{font-size:10.5px;color:#7ce8bd;margin-bottom:4px;font-family:ui-monospace,monospace}
 .ai-msg.err{background:#280e16;border:1px solid #6b2434;color:#ffb5c2}
+.ai-consent{display:flex;gap:8px;align-items:flex-start;font-size:11.5px;color:var(--dim);margin:2px 0;cursor:pointer}
+.ai-consent input{width:auto;margin:2px 0 0}
 .ai-row{display:flex;gap:6px;align-items:flex-end}
 .ai-row textarea{flex:1;margin:0;min-height:44px;max-height:110px;resize:none}
 .ai-row button{margin:0;height:44px;padding:0 16px}
 </style></head><body>
-<header><span class="badge">OS v1.4.1 · VMCTL v2.3.0</span><h1>💿 Ratan OS &amp; vmctl Hub</h1>
-<p>Interactive vmctl &amp; ratan-audit Command Builder, SHA-256 Manifests &amp; Direct ISO/QCOW2 Downloads</p></header>
+<header><span class="badge">OS v1.7.0 · VMCTL v2.7.0</span><h1>💿 Ratan OS &amp; vmctl Hub</h1>
+<p>Interactive vmctl v2.7.0 &amp; ratan-audit v1.4.1 Command Builder, SHA-256 Manifests &amp; Hardened HTTPS Downloads</p></header>
 <div class="tabs">
   <button class="tab active" onclick="switchTab('ratan-ai-tab',this)">🤖 AI Chat</button>
-  <button class="tab" onclick="switchTab('o-vm',this)">vmctl v2.3</button>
+  <button class="tab" onclick="switchTab('o-vm',this)">vmctl v2.7</button>
   <button class="tab" onclick="switchTab('o-aud',this)">ratan-audit v1.4.1</button>
   <button class="tab" onclick="switchTab('o-dl',this)">ISOs &amp; Downloads</button>
 </div>
 <div id="ratan-ai-tab" class="panel active">
-<div class="card" style="">
+<div class="card">
   <h3>🤖 Built-In Free AI (Ratan OS Hub) <span class="pill">AUTO · NO KEY</span></h3>
-  <p>Built-in Linux, vmctl & hardening assistant — works immediately with zero setup.</p>
+  <p>Built-in Linux, vmctl &amp; hardening assistant — works immediately with zero setup and client-side ASI03 secret redaction.</p>
   <div class="ai-box">
-    <div id="ratan-ai-log" class="ai-log"><div class="ai-msg bot"><div class="ai-meta">⚡ Built-In AI Ready</div>Assalam/Namaste! Seedha sawaal poocho — koi API key ya server nahi chahiye (Gemini 3.5 Auto + Pollinations + LLM7 failover).</div></div>
+    <div id="ratan-ai-log" class="ai-log"><div class="ai-msg bot"><div class="ai-meta">⚡ Built-In AI Ready</div>Assalam/Namaste! Seedha sawaal poocho — koi API key ya server nahi chahiye (Gemini Auto + Pollinations + LLM7 failover).</div></div>
+    <label class="ai-consent"><input type="checkbox" id="ratan-ai-consent"><span>I understand redacted prompts are sent to external HTTPS AI services (Vercel, Pollinations, LLM7). Do not submit secrets or unauthorized target data.</span></label>
     <div class="ai-row">
       <textarea id="ratan-ai-in" rows="1" placeholder="English ya Hinglish me poocho..."></textarea>
       <button type="button" class="btn mint" id="ratan-ai-send" onclick="ratanAskBuiltIn()">Send</button>
@@ -69,20 +72,43 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
     {name:"LLM7 Free",url:"https://api.llm7.io/v1/chat/completions",model:"gpt-oss:20b"}
   ];
   const RULES = [
-    ["AWS_KEY",/\bAKIA[0-9A-Z]{16}\b/g],
+    ["AWS_KEY",/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g],
     ["GH_TOKEN",/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})\b/g],
+    ["ANTHROPIC_KEY",/\bsk-ant-[A-Za-z0-9_-]{20,}\b/g],
     ["SK_KEY",/\bsk-(?:proj-|or-v1-)?[A-Za-z0-9_-]{20,}\b/g],
     ["GROQ_KEY",/\bgsk_[A-Za-z0-9]{20,}\b/g],
     ["HF_TOKEN",/\bhf_[A-Za-z0-9]{20,}\b/g],
     ["GOOGLE_KEY",/\bAIza[0-9A-Za-z_-]{32,}\b/g],
-    ["PEM_KEY",/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g]
+    ["DB_URI",/\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqps?):\/\/[^\s"'<>]+/gi],
+    ["BEARER_TOKEN",/\bBearer\s+[A-Za-z0-9._~+\/-]{16,}=*/gi],
+    ["PEM_KEY",/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g]
   ];
+  const MAX_HIST = 20;
+  const FETCH_TIMEOUT_MS = 25000;
   const hist = [];
   let busy = false;
+  function pushHist(entry){
+    hist.push(entry);
+    while(hist.length > MAX_HIST) hist.shift();
+  }
   function redact(t){
     let o=String(t||""), c=0;
     for (const [l,rx] of RULES) { rx.lastIndex=0; o=o.replace(rx, ()=>{ c++; return "[REDACTED:"+l+"]"; }); }
     return {text:o, count:c};
+  }
+  function errText(d, status){
+    if(d && typeof d.error === "string" && d.error) return d.error;
+    if(d && d.error && typeof d.error.message === "string" && d.error.message) return d.error.message;
+    return "HTTP "+status;
+  }
+  async function fetchWithTimeout(url, opts){
+    const ctrl = new AbortController();
+    const timer = setTimeout(()=>ctrl.abort(), FETCH_TIMEOUT_MS);
+    try{
+      return await fetch(url, Object.assign({}, opts, {signal: ctrl.signal}));
+    } finally {
+      clearTimeout(timer);
+    }
   }
   function add(cls, text, meta){
     const log=document.getElementById("ratan-ai-log");
@@ -95,45 +121,52 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
     if(busy) return;
     const inp=document.getElementById("ratan-ai-in");
     const btn=document.getElementById("ratan-ai-send");
+    const consent=document.getElementById("ratan-ai-consent");
     const raw=(inp.value||"").trim();
     if(!raw) return;
-    inp.value=""; busy=true; btn.disabled=true;
+    if(!consent || !consent.checked){
+      add("err","Please check the privacy consent box before sending prompts to external AI endpoints.","Consent required");
+      return;
+    }
+    busy=true; btn.disabled=true;
     const red=redact(raw);
-    hist.push({role:"user", content:red.text});
+    pushHist({role:"user", content:red.text});
     add("user", red.text, red.count?("🛡 Redacted "+red.count+" secret(s)"):"");
     const pending=add("bot","…soch raha hoon","⚡ Routing");
     let lastErr="Network error", ok=false;
     for(const url of VERCEL_ENDPOINTS){
       try{
-        const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"security",messages:hist.slice(-10).map(m=>({role:m.role,parts:[{type:"text",text:m.content}]}))})});
+        const r=await fetchWithTimeout(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"security",messages:hist.slice(-10).map(m=>({role:m.role,parts:[{type:"text",text:m.content}]}))})});
         const d=await r.json().catch(()=>({}));
         if(r.ok && d && d.text){
-          hist.push({role:"assistant",content:d.text});
+          pushHist({role:"assistant",content:d.text});
           pending.querySelector(".ai-meta").textContent="⚡ "+(d.provider||"gemini-auto");
           pending.lastChild.textContent=d.text; ok=true; break;
         }
-        lastErr=(d&&d.error)||("HTTP "+r.status);
-      }catch(e){ lastErr=e.message||"Vercel unreachable"; }
+        lastErr=errText(d, r.status);
+      }catch(e){ lastErr=(e&&e.name==="AbortError")?"Request timed out (25s)":(e&&e.message)||"Vercel unreachable"; }
     }
     if(!ok){
       for(const fb of OPENAI_FALLBACKS){
         try{
-          const r=await fetch(fb.url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:fb.model,messages:[{role:"system",content:"You are Ratan OS Hub, an authorized cybersecurity assistant. Match the user's language (Hinglish/English). Be concise and practical."},...hist.slice(-10)],temperature:0.25,max_tokens:1500})});
+          const r=await fetchWithTimeout(fb.url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:fb.model,messages:[{role:"system",content:"You are Ratan OS Hub, an authorized cybersecurity assistant. Match the user's language (Hinglish/English). Be concise and practical."},...hist.slice(-10)],temperature:0.25,max_tokens:1500})});
           const d=await r.json().catch(()=>({}));
           const txt=d&&d.choices&&d.choices[0]&&d.choices[0].message&&d.choices[0].message.content;
           if(r.ok && txt){
-            hist.push({role:"assistant",content:txt.trim()});
+            pushHist({role:"assistant",content:txt.trim()});
             pending.querySelector(".ai-meta").textContent="⚡ "+fb.name;
             pending.lastChild.textContent=txt.trim(); ok=true; break;
           }
-          lastErr=(d&&d.error&&d.error.message)||("HTTP "+r.status);
-        }catch(e){ lastErr=e.message||fb.name+" unreachable"; }
+          lastErr=errText(d, r.status);
+        }catch(e){ lastErr=(e&&e.name==="AbortError")?"Request timed out (25s)":(e&&e.message)||fb.name+" unreachable"; }
       }
     }
-    if(!ok){
+    if(ok){
+      inp.value="";
+    } else {
       hist.pop(); pending.className="ai-msg err";
       pending.querySelector(".ai-meta").textContent="Error";
-      pending.lastChild.textContent="AI unreachable ("+lastErr+"). Internet check karo aur retry karo.";
+      pending.lastChild.textContent="AI unreachable ("+lastErr+"). Internet check karo aur retry karo (prompt preserved).";
     }
     busy=false; btn.disabled=false;
     const log=document.getElementById("ratan-ai-log"); log.scrollTop=log.scrollHeight;
@@ -144,24 +177,27 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
 </script>
 </div>
 <div id="o-vm" class="panel">
-  <div class="card"><h3>Interactive <code>vmctl v2.3.0</code> Builder</h3>
+  <div class="card"><h3>Interactive <code>vmctl v2.7.0</code> Builder</h3>
     <select id="vm-cmd" onchange="buildVm()">
-      <option value="download">download (Resumable ISO/QCOW2)</option>
+      <option value="download">download (Hardened HTTPS ISO/QCOW2/ZIP)</option>
+      <option value="harden-check --json --strict">harden-check --json --strict (Score &amp; PQC audit)</option>
+      <option value="harden-check --sarif">harden-check --sarif (SARIF 2.1.0 report)</option>
       <option value="releases">releases (List all OS URLs)</option>
       <option value="checksums">checksums (SHA-256 manifests)</option>
       <option value="portcheck">portcheck (SSH/Cockpit/noVNC free?)</option>
       <option value="info --json">info --json (Host telemetry)</option>
-      <option value="env">env (Print shell exports)</option>
-      <option value="check-iso Ratan-OS-Toolkit-v1.4.1.iso">check-iso (Verify CD001 &amp; Joliet SVD)</option>
+      <option value="env">env (Print safely quoted shell exports)</option>
+      <option value="check-iso Ratan-OS-Toolkit-v1.4.1.iso">check-iso (Verify CD001 &amp; Joliet SVDs)</option>
       <option value="snapshot list">snapshot list</option>
       <option value="snapshot create clean-base">snapshot create clean-base</option>
     </select>
     <select id="vm-tgt" onchange="buildVm()">
+      <option value="alpine">alpine (Alpine Linux v3.21 virt ISO)</option>
       <option value="ratansec">ratansec (RatanSec OS)</option>
       <option value="lite-gui">lite-gui (Lite GUI 7.3 ISO)</option>
       <option value="cli-iso">cli-iso (Ethical CLI 7.3 ISO)</option>
       <option value="cli-qcow2">cli-qcow2 (Ethical CLI QCOW2)</option>
-      <option value="toolkit">toolkit (v1.4.0 Scripts ZIP)</option>
+      <option value="toolkit">toolkit (v1.4.1 Scripts ZIP)</option>
     </select>
     <pre id="vm-out"></pre>
     <button class="btn" onclick="copyTxt(document.getElementById('vm-out').textContent)">Copy Command</button>
@@ -188,34 +224,47 @@ footer { text-align:center; color:var(--dim); font-size:11px; margin-top:18px; }
   </div>
   <div class="card"><h3>Mountable Toolkit &amp; All-in-One ISOs</h3>
     <button class="btn mint" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/Ratan-OS-Toolkit-v1.4.1.iso')">Ratan OS Toolkit v1.4.1 ISO</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/ratan-os-1.4.1-scripts.zip')">Toolkit v1.4.1 Scripts ZIP</button>
     <button class="btn" onclick="openExt('https://github.com/Ratan-patel/Ratan-patel.github.io/releases/download/suite-iso-v2.7.0/RatanSec-AllInOne-Suite-v2.7.0.iso')">All-In-One Suite ISO</button>
-    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.3.0/ratan-os-vm-2.3.0.zip')">vmctl v2.3.0 ZIP</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.4.0/ratan-os-vm-2.4.0.zip')">vmctl v2.4.0 ZIP</button>
   </div>
   <div class="card"><h3>SHA-256 Checksum Manifests</h3>
     <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os/releases/download/v1.4.1/SHA256SUMS.txt')">ratan-os v1.4.1 SHA256SUMS</button>
-    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.3.0/SHA256SUMS.txt')">vmctl v2.3.0 SHA256SUMS</button>
+    <button class="btn ghost" onclick="openExt('https://github.com/Ratan-patel/ratan-os-vm/releases/download/v2.4.0/SHA256SUMS.txt')">vmctl v2.4.0 SHA256SUMS</button>
   </div>
 </div>
-<footer>Ratan OS &amp; RatanSec · Authorized Security Lab</footer>
+<footer>Ratan OS v1.7.0 · vmctl v2.7.0 · Authorized Security Lab</footer>
 <script>
-function copyTxt(t){ if(window.AndroidBridge && AndroidBridge.copy){ AndroidBridge.copy(t); } else if(navigator.clipboard){ navigator.clipboard.writeText(t); } }
-function openExt(u){ if(window.AndroidBridge && AndroidBridge.openUrl){ AndroidBridge.openUrl(u); } else { window.open(u,'_blank'); } }
+function shQuote(s){ return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+function copyTxt(t){
+  if(window.AndroidBridge && AndroidBridge.copy){ AndroidBridge.copy(t); }
+  else if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).catch(()=>{}); }
+}
+function openExt(u){
+  if(typeof u !== 'string' || !u.startsWith('https://')) return;
+  if(window.AndroidBridge && AndroidBridge.openUrl){ AndroidBridge.openUrl(u); }
+  else { window.open(u,'_blank','noopener,noreferrer'); }
+}
 function switchTab(id, el){
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   el.classList.add('active');
 }
-
 function buildVm(){
   const c=document.getElementById('vm-cmd').value;
-  const t=document.getElementById('vm-tgt').value;
-  document.getElementById('vm-out').textContent=c==='download'?`./bin/vmctl download ${t}`:`./bin/vmctl ${c}`;
+  const tgtEl=document.getElementById('vm-tgt');
+  const isDl=c==='download';
+  tgtEl.style.display=isDl?'block':'none';
+  document.getElementById('vm-out').textContent=isDl?`./bin/vmctl download ${tgtEl.value}`:`./bin/vmctl ${c}`;
 }
 function buildAud(){
   const flags=['json','sarif','html','markdown','csv'].filter(k=>document.getElementById('f-'+(k==='markdown'?'md':k)).checked).map(k=>'--'+k).join(' ');
   const out=document.getElementById('f-out').value.trim()||'/tmp/host-audit.txt';
-  document.getElementById('aud-out').textContent=`sudo ratan-audit ${flags} ${out}`.replace(/\s+/g,' ');
+  const parts=['sudo ratan-audit'];
+  if(flags) parts.push(flags);
+  parts.push(shQuote(out));
+  document.getElementById('aud-out').textContent=parts.join(' ');
 }
 buildVm(); buildAud();
 </script></body></html>
