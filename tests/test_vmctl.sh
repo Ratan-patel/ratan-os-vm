@@ -544,4 +544,15 @@ grep -Fq "IdentitiesOnly=yes" "$SSH_ARGS_LOG"
 grep -Fq "labuser@127.0.0.1" "$SSH_ARGS_LOG"
 grep -Fxq -- "--" "$SSH_ARGS_LOG"
 
+# v2.7.0 upstream commands
+prof_out="$("$VMCTL" hardening-profile)"
+grep -Fq "sandbox" <<< "$prof_out"
+triage_out="$("$VMCTL" triage 9.2 42 kev)"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["priority"]=="P0-Immediate" and d["eu_cra_24h"] is True' "$triage_out"
+printf '{"bomFormat":"CycloneDX","specVersion":"1.7","components":[{"name":"X25519MLKEM768"}]}\n' > "${TMPDIR_TEST}/cbom17.json"
+sbom_out="$("$VMCTL" verify-sbom "${TMPDIR_TEST}/cbom17.json")"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["ok"] and d["specVersion"]=="1.7" and d["pqc_components"]==1' "$sbom_out"
+hc_pqc="$("$VMCTL" harden-check --json)"
+python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "FIPS 205 SLH-DSA" in d["pqc_standards"]' "$hc_pqc"
+
 echo "ratan-os-vm tests PASSED."

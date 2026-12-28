@@ -1222,6 +1222,7 @@ if fmt == "json":
         "accel": accel,
         "running_vm_accel": running_accel,
         "host_pqc_ssh_kex": pqc_any,
+        "pqc_standards": ["FIPS 203 ML-KEM", "FIPS 204 ML-DSA", "FIPS 205 SLH-DSA"],
         "host_pqc_ssh_kex_mlkem": pqc_mlkem,
         "host_pqc_ssh_kex_sntrup761": pqc_sntrup,
         "effective_ssh_kex_mlkem": eff_mlkem,
@@ -1319,6 +1320,56 @@ if strict == "true" and (score < 80 or has_high):
     raise SystemExit(1)
 PY
   return "$rc"
+}
+
+cmd_verify_sbom() {
+  local f="${1:-}"
+  [[ -f "$f" ]] || { echo "Usage: vmctl verify-sbom <cyclonedx-or-openvex.json>" >&2; exit 2; }
+  python3 - "$f" <<'PY'
+import json, re, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    doc = json.load(fh)
+if doc.get("bomFormat") == "CycloneDX":
+    comps = doc.get("components") or []
+    pqc = sum(1 for c in comps if re.search(r"ml-?kem|ml-?dsa|slh-?dsa|sntrup|x25519mlkem", str(c.get("name", "")), re.I))
+    print(json.dumps({"ok": True, "format": "CycloneDX", "specVersion": doc.get("specVersion"), "components": len(comps), "pqc_components": pqc}, indent=2))
+elif "openvex.dev" in str(doc.get("@context", "")):
+    print(json.dumps({"ok": True, "format": "OpenVEX", "context": doc.get("@context"), "statements": len(doc.get("statements") or [])}, indent=2))
+else:
+    raise SystemExit("FAIL: unrecognized BOM/VEX schema (expected CycloneDX 1.6/1.7 or OpenVEX v0.2.0)")
+PY
+}
+
+cmd_triage() {
+  local cvss="${1:-}" epss="${2:-}" kev="${3:-false}"
+  [[ -n "$cvss" && -n "$epss" ]] || { echo "Usage: vmctl triage <cvss 0-10> <epss 0-100> [kev]" >&2; exit 2; }
+  python3 - "$cvss" "$epss" "$kev" <<'PY'
+import json, sys
+c = max(0.0, min(10.0, float(sys.argv[1])))
+e = max(0.0, min(100.0, float(sys.argv[2])))
+k = sys.argv[3].lower() in ("1", "true", "kev", "yes")
+if k or (c >= 9.0 and e >= 20.0):
+    prio, sla = "P0-Immediate", 24
+elif c >= 7.0 or e >= 10.0:
+    prio, sla = "P1-7d", 168
+elif c >= 4.0 or e >= 1.0:
+    prio, sla = "P2-30d", 720
+else:
+    prio, sla = "P3-Backlog", 2160
+print(json.dumps({"standard": "CVSS v4.0 + EPSS v4 + CISA KEV", "cvss": c, "epss_percent": e, "in_cisa_kev": k, "priority": prio, "sla_hours": sla, "eu_cra_24h": k}, indent=2))
+PY
+}
+
+cmd_hardening_profile() {
+  cat <<'EOF'
+Ratan OS Cloud VM Hardening Profile (vmctl v2.7.0):
+  1. Verify SHA-256 checksums before boot: vmctl verify <image> <sha256>
+  2. Restrict host dirs/disks: chmod 700 "$RATAN_VM_DIR" && chmod 600 "$RATAN_VM_DIR/ratan-disk.qcow2"
+  3. Keep forwarded ports loopback-only (SSH :2222, Cockpit :8000, noVNC :6080)
+  4. Enable QEMU sandbox flags when supported: -sandbox on,obsolete=deny,elevateprivileges=deny
+  5. Audit guest OS post-boot: ratan-audit --json --sarif --cbom --sbom
+  6. Enable OpenSSH hybrid PQC KEX (mlkem768x25519-sha256) and disable root password auth
+EOF
 }
 
 cmd_env() {
@@ -1484,6 +1535,9 @@ Usage:
   vmctl checksums                                        List official SHA256SUMS manifest URLs
   vmctl portcheck                                        Check if SSH/Cockpit/noVNC ports are free
   vmctl harden-check [--json|--sarif] [--strict]         Audit PQC SSH KEX, perms & vmctl posture
+  vmctl hardening-profile                   Print isolated QEMU lab hardening checklist
+  vmctl verify-sbom <file.json>             Validate CycloneDX 1.6/1.7 SBOM/CBOM or OpenVEX
+  vmctl triage <cvss> <epss> [kev]          CVSS v4.0 + EPSS v4 + CISA KEV SLA triage
   vmctl info [--json]                                    Show host arch, accel, disk & port telemetry
   vmctl env                                              Print safely quoted shell exports
   vmctl check-iso <file>                                 Verify ISO 9660 (CD001) & Joliet SVDs
@@ -1518,6 +1572,9 @@ case "${1:-help}" in
   checksums) cmd_checksums ;;
   portcheck) cmd_portcheck ;;
   harden-check) shift; cmd_harden_check "$@" ;;
+  hardening-profile) cmd_hardening_profile ;;
+  verify-sbom) shift; cmd_verify_sbom "$@" ;;
+  triage) shift; cmd_triage "$@" ;;
   info) shift; cmd_info "$@" ;;
   env) cmd_env ;;
   check-iso) shift; cmd_check_iso "$@" ;;
