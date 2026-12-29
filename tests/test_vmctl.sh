@@ -7,6 +7,13 @@ trap 'rm -rf "$TMPDIR_TEST"' EXIT
 
 export RATAN_VM_DIR="$TMPDIR_TEST/vm"
 
+assert_contains() {
+  local needle="$1"; shift
+  local out
+  out="$("$@")"
+  grep -Fq "$needle" <<< "$out" || { echo "FAIL: expected '$needle' in output of: $*" >&2; echo "$out" >&2; exit 1; }
+}
+
 echo "1. Syntax & JSON checks..."
 bash -n "$ROOT/bin/vmctl" "$ROOT/.devcontainer/setup.sh"
 python3 -m json.tool "$ROOT/.devcontainer/devcontainer.json" >/dev/null
@@ -19,14 +26,14 @@ for p in ("6080", "8000", "2222"):
 ' "$ROOT/.devcontainer/devcontainer.json"
 
 echo "2. Help, status, doctor, version, releases, checksums, portcheck, info, profile..."
-"$ROOT/bin/vmctl" help | grep -q "snapshot"
-"$ROOT/bin/vmctl" version | grep -q "vmctl 2.8.0"
-"$ROOT/bin/vmctl" releases | grep -q "ratansec-os-1.0.0-amd64.qcow2"
-"$ROOT/bin/vmctl" checksums | grep -q "SHA256SUMS"
-"$ROOT/bin/vmctl" portcheck | grep -q "ssh"
-"$ROOT/bin/vmctl" hardening-profile | grep -q "sandbox"
-"$ROOT/bin/vmctl" escape-check | grep -q "127.0.0.1:0"
-"$ROOT/bin/vmctl" audit localhost:2222 | grep -q "post-boot audit target"
+assert_contains "snapshot" "$ROOT/bin/vmctl" help
+assert_contains "vmctl 2.8.0" "$ROOT/bin/vmctl" version
+assert_contains "ratansec-os-1.0.0-amd64.qcow2" "$ROOT/bin/vmctl" releases
+assert_contains "SHA256SUMS" "$ROOT/bin/vmctl" checksums
+assert_contains "ssh" "$ROOT/bin/vmctl" portcheck
+assert_contains "sandbox" "$ROOT/bin/vmctl" hardening-profile
+assert_contains "127.0.0.1:0" "$ROOT/bin/vmctl" escape-check
+assert_contains "post-boot audit target" "$ROOT/bin/vmctl" audit localhost:2222
 
 # Verify 4GB / 8GB / 16GB auto-sizing profiles
 RATAN_HOST_RAM_MB=4096 RATAN_HOST_CPUS=2 "$ROOT/bin/vmctl" profile --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["profile"]=="4gb-lite" and d["recommended"]["alpine_ram"]=="2048M" and d["recommended"]["vcpus"]==2'
@@ -43,8 +50,8 @@ RATAN_HOST_RAM_MB=16384 RATAN_HOST_CPUS=4 "$ROOT/bin/vmctl" profile --json | pyt
 # Sandbox / isolate persistence across invocations
 "$ROOT/bin/vmctl" sandbox on >/dev/null
 "$ROOT/bin/vmctl" isolate on >/dev/null
-"$ROOT/bin/vmctl" sandbox status | grep -q "sandbox=on"
-"$ROOT/bin/vmctl" isolate status | grep -q "isolated=on"
+assert_contains "sandbox=on" "$ROOT/bin/vmctl" sandbox status
+assert_contains "isolated=on" "$ROOT/bin/vmctl" isolate status
 "$ROOT/bin/vmctl" sandbox off >/dev/null
 "$ROOT/bin/vmctl" isolate off >/dev/null
 
@@ -58,16 +65,15 @@ fi
 
 "$ROOT/bin/vmctl" harden-check --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.8.0" and d["check"]=="harden-check" and len(d["recommendations"])>=3 and "pqc_standards" in d'
 "$ROOT/bin/vmctl" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.8.0" and "auto_sizing" in d and "ports" in d'
-"$ROOT/bin/vmctl" env | grep -q "RATAN_VM_DIR="
-"$ROOT/bin/vmctl" status | grep -q "QEMU"
-DOCTOR_OUT="$("$ROOT/bin/vmctl" doctor)"
-grep -q "ACCEL" <<< "$DOCTOR_OUT"
+assert_contains "RATAN_VM_DIR=" "$ROOT/bin/vmctl" env
+assert_contains "QEMU" "$ROOT/bin/vmctl" status
+assert_contains "ACCEL" "$ROOT/bin/vmctl" doctor
 
 echo "3. Checksum verify, attestation log & mismatch detection..."
 echo "ratan-vm-checksum-test" > "$TMPDIR_TEST/sample.img"
 HASH="$(sha256sum "$TMPDIR_TEST/sample.img" | awk '{print $1}')"
-"$ROOT/bin/vmctl" verify "$TMPDIR_TEST/sample.img" "$HASH" | grep -q "$HASH"
-"$ROOT/bin/vmctl" measure | grep -q "$HASH"
+assert_contains "$HASH" "$ROOT/bin/vmctl" verify "$TMPDIR_TEST/sample.img" "$HASH"
+assert_contains "$HASH" "$ROOT/bin/vmctl" measure
 if "$ROOT/bin/vmctl" verify "$TMPDIR_TEST/sample.img" "00000000" >/dev/null 2>&1; then
   echo "FAIL: mismatch should fail" >&2
   exit 1
@@ -78,7 +84,7 @@ if [[ -f "$ROOT/../ratan-os/scripts/build_data_iso.py" ]]; then
   mkdir -p "$TMPDIR_TEST/isodir"
   echo "hello iso" > "$TMPDIR_TEST/isodir/hello.txt"
   python3 "$ROOT/../ratan-os/scripts/build_data_iso.py" "$TMPDIR_TEST/isodir" "$TMPDIR_TEST/test.iso" --volume-id "TEST_ISO" --verify >/dev/null
-  "$ROOT/bin/vmctl" check-iso "$TMPDIR_TEST/test.iso" | grep -q "joliet=True"
+  assert_contains "joliet=True" "$ROOT/bin/vmctl" check-iso "$TMPDIR_TEST/test.iso"
 fi
 
 echo "ratan-os-vm tests PASSED."
