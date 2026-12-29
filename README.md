@@ -1,25 +1,37 @@
-# Ratan OS VM — Cloud Pentesting Machine
+# Ratan OS VM — Cloud Pentesting Machine (v2.8.0)
 
 Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launcher for authorized security labs, defensive testing, and RatanSec OS / Ratan OS testing.
 
-## Features (v2.0)
+## Auto-Sized Codespaces Profiles (4 GB / 8 GB / 16 GB+)
 
-- **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `doctor`, `snapshot`, `verify`, `ssh`, `logs`
-- **Auto-accelerated QEMU** — detects `/dev/kvm` automatically and falls back cleanly to `tcg`
-- **Dual boot modes**:
-  - `vmctl start alpine` — fast ~60 MB Alpine Linux v3.21 boot via official CDN
-  - `vmctl start ratansec` — downloads & boots the official RatanSec OS `qcow2` release image
-  - `vmctl start iso /path/to/image.iso` — boots any verified local/reconstructed Ratan OS ISO
-- **Pre-wired & configurable port forwarding** — noVNC desktop (`RATAN_NOVNC_PORT=6080`), RatanSec Cockpit (`RATAN_COCKPIT_PORT=8000`), and VM SSH (`RATAN_SSH_PORT=2222`)
+`vmctl` automatically detects host RAM & CPU count from `/proc/meminfo` and `nproc` so the same Codespace config never OOM-crashes on a 4 GB free tier and scales up cleanly on 16 GB+ machines:
+
+| Host Machine | Profile | Alpine / ISO RAM | RatanSec OS RAM | vCPUs |
+|---|---|---|---|---|
+| **2-core / 4 GB** (free tier) | `4gb-lite` | `2048M` | `2048M` | `2` |
+| **2–4 core / 8 GB** (standard) | `8gb-standard` | `3072M` | `4096M` | `min(host, 4)` |
+| **4+ core / 16 GB+** (pro) | `16gb-pro` | `6144M` | `8192M` | `min(host, 4)` |
+
+Override anytime via `RATAN_VM_RAM=4096M RATAN_VM_CPUS=4 vmctl start ratansec`.
+
+## Features (v2.8.0)
+
+- **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `profile`, `doctor`, `snapshot`, `verify`, `measure`, `ssh`, `logs`, `sbom`, `vex`, `verify-sbom`, `sandbox`, `isolate`, `encrypt`, `provision`, `triage`, `escape-check`, `audit`, `memdump`
+- **Hardened Codespaces defaults** — `visibility: "private"` on all forwarded ports (`6080` noVNC, `8000` Cockpit, `2222` SSH), VNC bound to `127.0.0.1:0`, hostfwd bound to `127.0.0.1`, `chmod 700` VM dir, `chmod 600` disks/secrets/env, `HTTPS`-only SSRF-guarded downloads
+- **Persistent security toggles** — `vmctl sandbox on|off` and `vmctl isolate on|off` persist in `${RATAN_VM_DIR}/runtime.env`
+- **Zero-crash encrypted qcow2 & attestation** — `vmctl encrypt setup` reads passphrases silently (no stdout echo, `chmod 600` descriptor); `vmctl verify` / `vmctl start` log SHA-256 measurements
+- **Companion AI Suite Codespace** — For RatanSec Super Agent v2.7 (158 tools), Operation Vajra v2.11 (60 tools), RATAN CLI v2.8 & Ratan AI v2.4, open **[Ratan-patel.github.io](https://github.com/Ratan-patel/Ratan-patel.github.io)** in Codespaces
 
 ## Quick Start
 
 ```bash
 bash .devcontainer/setup.sh
+vmctl profile
 vmctl status
+vmctl harden-check
 ```
 
-Or launch RatanSec OS directly:
+Switch to RatanSec OS:
 ```bash
 vmctl stop
 vmctl start ratansec
@@ -27,12 +39,4 @@ vmctl start ratansec
 
 > ⚠️ **Authorized testing only.** Operate security tools exclusively against labs, CTFs, owned systems, or written-authorized targets.
 
-Maintained by **[Ratan Kumar Patel](https://ratan-patel.github.io/)** — Ethical Hacker, AI Red Team Lead & Dark Web Researcher (CEH v12 · [**Swastik Equator**](https://swastik-equator.vercel.app/)).
-
-Learn hands-on with this tool at **[RatanSec Academy](https://ratan-patel.github.io/academy.html)** — [Master’s RS-MS 600](https://ratan-patel.github.io/masters-curriculum.html) · [Research Fellowship](https://ratan-patel.github.io/research-curriculum.html) · [Theory Library](https://ratan-patel.github.io/theory.html).
-
-## v2.6.0 Security Upgrades
-- Added `validate_https_url()` guard (HTTPS-only, blocks metadata/private/embedded creds) on downloads.
-- Upgraded `vmctl harden-check --json` with numeric `hardening_score`, `running_as_root`, `vm_dir_mode`, `disk_mode`, and PQC SSH KEX checks.
-- Safer SSH defaults (`StrictHostKeyChecking=accept-new`, `IdentitiesOnly=yes`, override via `RATAN_SSH_STRICT`).
-- Fixed `pipefail` + `grep -q` test reliability bug and added GitHub Actions CI (`.github/workflows/ci.yml`).
+Maintained by **[Ratan Kumar Patel](https://ratan-patel.github.io/)** — Founder @ [**Swastik Equator**](https://swastik-equator.vercel.app/) · [RatanSec Academy](https://ratan-patel.github.io/academy.html).

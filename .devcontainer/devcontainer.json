@@ -1,21 +1,45 @@
 {
-  "name": "Ratan OS Cloud VM",
+  "name": "Ratan OS Cloud VM (v2.8 — Auto-Sized 4GB/8GB/16GB+)",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
-  "features": {},
+  "hostRequirements": {
+    "cpus": 2,
+    "memory": "4gb",
+    "storage": "32gb"
+  },
+  "containerEnv": {
+    "RATAN_VM_DIR": "/home/vscode/.local/share/ratan-vm"
+  },
   "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/setup.sh --start-only",
   "forwardPorts": [6080, 8000, 2222],
   "portsAttributes": {
     "6080": {
       "label": "Ratan OS Desktop (noVNC)",
-      "onAutoForward": "notify"
+      "onAutoForward": "notify",
+      "visibility": "private"
     },
     "8000": {
       "label": "RatanSec OS Cockpit",
-      "onAutoForward": "silent"
+      "onAutoForward": "silent",
+      "visibility": "private"
     },
     "2222": {
       "label": "VM SSH Forward",
-      "onAutoForward": "silent"
+      "onAutoForward": "silent",
+      "visibility": "private"
     }
-  }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "files.eol": "\n"
+      },
+      "extensions": [
+        "ms-python.python",
+        "timonwong.shellcheck"
+      ]
+    }
+  },
+  "remoteUser": "vscode"
 }
