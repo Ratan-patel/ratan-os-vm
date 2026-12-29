@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.7.0"
+VMCTL_VERSION="2.8.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
 PID_FILE="${VM_DIR}/qemu.pid"
@@ -447,6 +447,7 @@ fetch_ratansec() {
   local qcow="${VM_DIR}/ratansec-os.qcow2"
   if [[ ! -f "$qcow" ]]; then
     echo "Downloading RatanSec OS qcow2 from GitHub Releases..." >&2
+    echo "NOTE: Verify digest against release notes (ratansec-os-image-v1.0.0 SHA256SUMS.txt may be stale; prefer verified Ratan-OS-Lite-GUI-7.3-amd64.iso for turnkey desktop)." >&2
     download_file "${RATANSEC_QCOW2_URL}" "$qcow"
   fi
   echo "$qcow"
@@ -1362,7 +1363,7 @@ PY
 
 cmd_hardening_profile() {
   cat <<'EOF'
-Ratan OS Cloud VM Hardening Profile (vmctl v2.7.0):
+Ratan OS Cloud VM Hardening Profile (vmctl v2.8.0):
   1. Verify SHA-256 checksums before boot: vmctl verify <image> <sha256>
   2. Restrict host dirs/disks: chmod 700 "$RATAN_VM_DIR" && chmod 600 "$RATAN_VM_DIR/ratan-disk.qcow2"
   3. Keep forwarded ports loopback-only (SSH :2222, Cockpit :8000, noVNC :6080)

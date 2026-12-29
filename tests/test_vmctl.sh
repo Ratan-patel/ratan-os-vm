@@ -75,7 +75,7 @@ export RATAN_VM_DIR="${TMPDIR_TEST}/vm"
 HELP_OUT="$("$VMCTL" help)"
 grep -q -- "--sarif" <<< "$HELP_OUT"
 VER_OUT="$("$VMCTL" version)"
-grep -q "vmctl 2.7.0" <<< "$VER_OUT"
+grep -q "vmctl 2.8.0" <<< "$VER_OUT"
 REL_OUT="$("$VMCTL" releases)"
 grep -q "ratansec-os-1.0.0-amd64.qcow2" <<< "$REL_OUT"
 grep -q "v1.4.1/ratan-os-1.4.1-scripts.zip" <<< "$REL_OUT"
@@ -84,7 +84,7 @@ grep -q "SHA256SUMS" <<< "$SUM_OUT"
 grep -q "ratan-os-vm.*v2.4.0/SHA256SUMS.txt" <<< "$SUM_OUT"
 PC_OUT="$("$VMCTL" portcheck)"
 grep -q "ssh" <<< "$PC_OUT"
-"$VMCTL" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.7.0" and d["bind_host"]=="127.0.0.1" and "ports" in d'
+"$VMCTL" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.8.0" and d["bind_host"]=="127.0.0.1" and "ports" in d'
 ST_OUT="$("$VMCTL" status)"
 grep -q "QEMU" <<< "$ST_OUT"
 DOCTOR_OUT="$("$VMCTL" doctor)"
@@ -212,7 +212,7 @@ echo "7. harden-check (--json, --sarif, --strict, group-bit 0750/0660, PQC split
 "$VMCTL" harden-check --json | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
-assert d["version"] == "2.7.0"
+assert d["version"] == "2.8.0"
 assert d["check"] == "harden-check"
 for key in (
     "host_pqc_ssh_kex",

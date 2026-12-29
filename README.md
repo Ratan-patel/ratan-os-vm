@@ -2,7 +2,7 @@
 
 Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launcher for authorized security labs, defensive testing, and RatanSec OS / Ratan OS (`v1.7.0`) testing.
 
-## Features (v2.7.0)
+## Features (v2.8.0)
 
 - **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `doctor`, `snapshot`, `verify`, `harden-check`, `releases`, `checksums`, `portcheck`, `info`, `env`, `check-iso`, `download`, `ssh`, `logs`
 - **Auto-accelerated QEMU** — detects `/dev/kvm` automatically and falls back cleanly to `tcg`
@@ -12,6 +12,20 @@ Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launch
   - `vmctl start ratansec` — downloads & boots the official RatanSec OS `qcow2` release image
   - `vmctl start iso /path/to/image.iso` — boots any verified local/reconstructed Ratan OS ISO
 - **Pre-wired & configurable port forwarding** — noVNC desktop (`RATAN_NOVNC_PORT=6080`), RatanSec Cockpit (`RATAN_COCKPIT_PORT=8000`), and VM SSH (`RATAN_SSH_PORT=2222`)
+
+## ☁️ One-Click Cloud VM (GitHub Codespaces — No Password)
+
+Launch the turnkey **4-core / 8 GB / 32 GB** cloud lab with **Ratan OS Lite GUI 7.3 ISO** (SHA-256 verified), **Ratan OS Toolkit v1.4.1**, **noVNC Desktop (`:6080`)**, and the **passwordless VM Command Center (`:8090`)**:
+
+- PR branch (`feat/cybersec-v2.7`): https://codespaces.new/Ratan-patel/ratan-os-vm/tree/feat/cybersec-v2.7
+- Main branch (after PR merge): https://codespaces.new/Ratan-patel/ratan-os-vm/tree/main
+
+| Port | Service | Auth |
+|------|---------|------|
+| `8090` | **Ratan OS VM Command Center** (`bin/vm-cockpit.py`) | Direct Login on `127.0.0.1` (GitHub OAuth private port) |
+| `6080` | **Ratan OS Lite GUI 7.3 Desktop** (noVNC) | Loopback `127.0.0.1` |
+| `8000` | Guest RatanSec OS Cockpit forward | Guest VM |
+| `2222` | Guest VM SSH forward | SSH key / `RATAN_SSH_STRICT` |
 
 ## Quick Start
 
@@ -35,6 +49,12 @@ vmctl start ratansec
 Maintained by **[Ratan Kumar Patel](https://ratan-patel.github.io/)** — Ethical Hacker, AI Red Team Lead & Dark Web Researcher (CEH v12 · [**Swastik Equator**](https://swastik-equator.vercel.app/)).
 
 Learn hands-on with this tool at **[RatanSec Academy](https://ratan-patel.github.io/academy.html)** — [Master’s RS-MS 600](https://ratan-patel.github.io/masters-curriculum.html) · [Research Fellowship](https://ratan-patel.github.io/research-curriculum.html) · [Theory Library](https://ratan-patel.github.io/theory.html).
+
+## v2.8.0 Upgrades
+- Added zero-dependency **`bin/vm-cockpit.py`** (`/usr/local/bin/ratan-vm-cockpit`, port `8090`) — passwordless direct login on private loopback `127.0.0.1`, Host/Origin CSRF checks, strict CSP/`nosniff`/`DENY`, `shell=False` fixed argv execution, live QEMU telemetry, boot mode switcher, snapshots, `harden-check` + SARIF 2.1.0 download, CVSS v4.0 + EPSS v4 + CISA KEV triage, and CycloneDX 1.6/1.7 & OpenVEX verifier.
+- Upgraded `.devcontainer/devcontainer.json`, `setup.sh`, and `start-desktop.sh` to avoid colliding with QEMU's guest Cockpit forward (`8000`) while auto-booting both Command Center (`8090`) and noVNC Desktop (`6080`).
+- Added explicit warning in `vmctl` about `ratansec-os-image-v1.0.0` stale `SHA256SUMS.txt` and pinned `Ratan-OS-Lite-GUI-7.3-amd64.iso` (`687c763c7c139d6a9a8d6c86d24a241763eb9dcb1e75efc91ac16400116551f7`) as the verified desktop default.
+- Expanded CI (`.github/workflows/ci.yml`) with `start-desktop.sh` shellcheck plus `vm-cockpit.py` compile and live HTTP smoke test.
 
 ## v2.7.0 Security Upgrades
 - Deferred `VM_DIR` creation into mutating commands only (`umask 077`, `install -d -m 0700`) so read-only commands (`help`, `version`, `env`, `releases`, `checksums`, `portcheck`, `info`, `check-iso`, `harden-check`) leave no side effects.

@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VM_DIR="${RATAN_VM_DIR:-${HOME}/.ratan-vm}"
 ISO_PATH="${VM_DIR}/Ratan-OS-Lite-GUI-7.3-amd64.iso"
 ISO_SHA256="687c763c7c139d6a9a8d6c86d24a241763eb9dcb1e75efc91ac16400116551f7"
 MODE="${RATAN_VM_MODE:-ratan-gui}"
 BIND_HOST="${RATAN_VM_BIND_HOST:-127.0.0.1}"
 NOVNC_PORT="${RATAN_NOVNC_PORT:-6080}"
+HUB_PORT="${RATAN_VM_HUB_PORT:-8090}"
 
 if [[ "${RATAN_AUTO_START:-1}" != "1" ]]; then
   echo "RATAN_AUTO_START!=1; skipping automatic VM start. Run 'ratan-vm-desktop' to start."
@@ -35,9 +37,28 @@ fi
 export RATAN_VM_DIR="${VM_DIR}"
 export RATAN_VM_BIND_HOST="${BIND_HOST}"
 export RATAN_NOVNC_PORT="${NOVNC_PORT}"
+export RATAN_VM_HUB_PORT="${HUB_PORT}"
 export RATAN_VM_RAM
 export RATAN_VM_CPUS
 
+# 1) Start passwordless Ratan OS VM Command Center on loopback port 8090
+COCKPIT_BIN=""
+if command -v ratan-vm-cockpit >/dev/null 2>&1; then
+  COCKPIT_BIN="$(command -v ratan-vm-cockpit)"
+elif [[ -f "${SCRIPT_DIR}/../bin/vm-cockpit.py" ]]; then
+  COCKPIT_BIN="${SCRIPT_DIR}/../bin/vm-cockpit.py"
+fi
+
+if [[ -n "${COCKPIT_BIN}" ]]; then
+  pkill -f "ratan-vm-cockpit|vm-cockpit\.py" >/dev/null 2>&1 || true
+  sleep 0.5
+  nohup env VM_COCKPIT_TOKEN="" python3 "${COCKPIT_BIN}" \
+    --host "${BIND_HOST}" --port "${HUB_PORT}" --novnc-port "${NOVNC_PORT}" \
+    >/tmp/ratan-vm-cockpit.log 2>&1 </dev/null &
+  disown "$!" 2>/dev/null || true
+fi
+
+# 2) Boot selected VM image (noVNC on port 6080)
 case "${MODE}" in
   ratan-gui)
     if [[ -f "${ISO_PATH}" ]]; then
@@ -65,4 +86,13 @@ case "${MODE}" in
     ;;
 esac
 
-echo "🖥️  Open Ports tab -> Port ${NOVNC_PORT} -> /vnc.html?autoconnect=1&resize=scale"
+sleep 1
+echo "========================================="
+if curl -fsS "http://127.0.0.1:${HUB_PORT}/healthz" >/dev/null 2>&1; then
+  echo "🎛️  VM Command Center : READY on port ${HUB_PORT} (direct login — no password)"
+else
+  echo "🎛️  VM Command Center : starting on port ${HUB_PORT} (log: /tmp/ratan-vm-cockpit.log)"
+fi
+echo "🖥️  noVNC Desktop     : port ${NOVNC_PORT} -> /vnc.html?autoconnect=1&resize=scale"
+echo "🔁 Guest Forwards     : Cockpit ${RATAN_COCKPIT_PORT:-8000} | SSH ${RATAN_SSH_PORT:-2222}"
+echo "========================================="

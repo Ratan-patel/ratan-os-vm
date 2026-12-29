@@ -12,7 +12,7 @@ TOOLKIT_SHA256="cb79c817b491eb8e92284d8bd07c36487ea553e66729e4dade98805c25094d21
 TOOLKIT_ZIP="${VM_DIR}/ratan-os-1.4.1-scripts.zip"
 TOOLKIT_DIR="/opt/ratan-os"
 
-echo "🚀 Ratan OS Cloud VM Setup v2.7.0 (Turnkey + SHA-256 Verified)"
+echo "🚀 Ratan OS Cloud VM Setup v2.8.0 (Desktop + Command Center + SHA-256 Verified)"
 
 export DEBIAN_FRONTEND=noninteractive
 sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
@@ -21,6 +21,7 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -
   nmap netcat-openbsd dnsutils iproute2
 
 sudo install -m 0755 "${ROOT}/bin/vmctl" /usr/local/bin/vmctl
+sudo install -m 0755 "${ROOT}/bin/vm-cockpit.py" /usr/local/bin/ratan-vm-cockpit
 sudo install -m 0755 "${ROOT}/.devcontainer/start-desktop.sh" /usr/local/bin/ratan-vm-desktop
 
 umask 077
@@ -71,6 +72,7 @@ sudo tee /etc/profile.d/ratan-vm.sh >/dev/null <<EOF
 export RATAN_VM_DIR="\${RATAN_VM_DIR:-${VM_DIR}}"
 export RATAN_VM_BIND_HOST="\${RATAN_VM_BIND_HOST:-127.0.0.1}"
 export RATAN_NOVNC_PORT="\${RATAN_NOVNC_PORT:-6080}"
+export RATAN_VM_HUB_PORT="\${RATAN_VM_HUB_PORT:-8090}"
 export RATAN_COCKPIT_PORT="\${RATAN_COCKPIT_PORT:-8000}"
 export RATAN_SSH_PORT="\${RATAN_SSH_PORT:-2222}"
 EOF
@@ -81,10 +83,11 @@ if [[ "${RATAN_PREFETCH_OS:-1}" == "1" ]]; then
 fi
 
 echo "========================================="
-echo "✅ Ratan OS Cloud VM ready!"
+echo "✅ Ratan OS Cloud VM v2.8.0 ready!"
 echo "   VM dir  : ${VM_DIR}"
 echo "   OS ISO  : ${ISO_PATH}"
 echo "   Toolkit : ${TOOLKIT_DIR}"
-echo "   Desktop : ratan-vm-desktop   (auto-starts on port 6080 /vnc.html?autoconnect=1&resize=scale)"
+echo "   Cockpit : ratan-vm-cockpit   (port 8090 — direct login, no password)"
+echo "   Desktop : ratan-vm-desktop   (port 6080 — /vnc.html?autoconnect=1&resize=scale)"
 echo "   Other   : vmctl start alpine | vmctl start ratansec | vmctl status | vmctl harden-check --strict"
 echo "========================================="
