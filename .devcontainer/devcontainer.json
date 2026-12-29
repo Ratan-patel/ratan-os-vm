@@ -1,55 +1,35 @@
 {
-  "name": "RatanSec Unified Cloud Workstation v3.0 (VM + Vajra + RatanSec OS)",
+  "name": "Ratan OS Cloud VM (v2.8.1 — Auto-Sized + Command Center)",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
   "hostRequirements": {
-    "cpus": 4,
-    "memory": "16gb",
+    "cpus": 2,
+    "memory": "4gb",
     "storage": "32gb"
   },
-  "remoteEnv": {
-    "RATAN_VM_BIND_HOST": "127.0.0.1",
-    "RATAN_VM_HUB_PORT": "8090",
-    "RATAN_VAJRA_PORT": "8080",
-    "RATAN_RATANSEC_PORT": "8000",
-    "RATAN_NOVNC_PORT": "6080",
-    "RATAN_COCKPIT_PORT": "8001",
-    "RATAN_SSH_PORT": "2222",
-    "RATAN_AUTO_START": "1",
-    "RATAN_PREFETCH_OS": "1",
-    "RATAN_VM_MODE": "ratan-gui",
-    "RATANSEC_SUITE_DIR": "/opt/ratansec-suite"
+  "containerEnv": {
+    "RATAN_VM_DIR": "/home/vscode/.local/share/ratan-vm"
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",
-  "postStartCommand": "bash .devcontainer/start-desktop.sh",
-  "forwardPorts": [8090, 8080, 8000, 6080, 8001, 2222],
+  "postStartCommand": "bash .devcontainer/setup.sh --start-only",
+  "forwardPorts": [8090, 6080, 8000, 2222],
   "portsAttributes": {
     "8090": {
-      "label": "Unified Workstation Command Center (No Password)",
+      "label": "Ratan OS VM Command Center",
       "onAutoForward": "openPreview",
       "visibility": "private"
     },
-    "8080": {
-      "label": "Operation Vajra v2.11 Web UI (No Password)",
+    "6080": {
+      "label": "Ratan OS Desktop (noVNC)",
       "onAutoForward": "notify",
       "visibility": "private"
     },
     "8000": {
-      "label": "RatanSec OS v2.7 Dashboard (No Password)",
-      "onAutoForward": "notify",
-      "visibility": "private"
-    },
-    "6080": {
-      "label": "Ratan OS Lite GUI 7.3 Desktop (noVNC)",
-      "onAutoForward": "openBrowser",
-      "visibility": "private"
-    },
-    "8001": {
-      "label": "Guest VM Cockpit Forward",
+      "label": "RatanSec OS Cockpit",
       "onAutoForward": "silent",
       "visibility": "private"
     },
     "2222": {
-      "label": "Guest VM SSH Forward",
+      "label": "VM SSH Forward",
       "onAutoForward": "silent",
       "visibility": "private"
     }
@@ -57,8 +37,14 @@
   "customizations": {
     "vscode": {
       "settings": {
-        "terminal.integrated.defaultProfile.linux": "bash"
-      }
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "files.eol": "\n"
+      },
+      "extensions": [
+        "ms-python.python",
+        "timonwong.shellcheck"
+      ]
     }
-  }
+  },
+  "remoteUser": "vscode"
 }
