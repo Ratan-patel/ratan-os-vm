@@ -31,9 +31,9 @@ jobs:
           threading.Thread(target=srv.serve_forever, daemon=True).start()
           try:
               hz = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=3).read())
-              assert hz["ok"] is True and hz["version"] == "3.0.0" and hz["auth_required"] is False, hz
+              assert hz["ok"] is True and hz["version"] == "2.8.1" and hz["auth_required"] is False, hz
               html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3).read().decode("utf-8")
-              assert "Workstation v3.0" in html
+              assert "Command Center v2.8" in html
               print("vm-cockpit smoke OK", hz)
           finally:
               srv.shutdown()
