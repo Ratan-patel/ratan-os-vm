@@ -18,7 +18,9 @@ fi
 # Dynamically pick safe RAM & CPU defaults based on actual Codespace host
 if [[ -z "${RATAN_VM_RAM:-}" ]]; then
   mem_kb="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 4194304)"
-  if (( mem_kb >= 6 * 1024 * 1024 )); then
+  if (( mem_kb >= 12 * 1024 * 1024 )); then
+    RATAN_VM_RAM="8192M"
+  elif (( mem_kb >= 6 * 1024 * 1024 )); then
     RATAN_VM_RAM="3072M"
   else
     RATAN_VM_RAM="2048M"

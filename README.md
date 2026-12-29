@@ -15,7 +15,7 @@ Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launch
 
 ## ☁️ One-Click Cloud VM (GitHub Codespaces — No Password)
 
-Launch the turnkey **4-core / 8 GB / 32 GB** cloud lab with **Ratan OS Lite GUI 7.3 ISO** (SHA-256 verified), **Ratan OS Toolkit v1.4.1**, **noVNC Desktop (`:6080`)**, and the **passwordless VM Command Center (`:8090`)**:
+Launch the turnkey **4-core / 16 GB / 32 GB** cloud lab with **Ratan OS Lite GUI 7.3 ISO** (SHA-256 verified), **Ratan OS Toolkit v1.4.1**, **noVNC Desktop (`:6080`)**, and the **passwordless VM Command Center (`:8090`)**:
 
 - PR branch (`feat/cybersec-v2.7`): https://codespaces.new/Ratan-patel/ratan-os-vm/tree/feat/cybersec-v2.7
 - Main branch (after PR merge): https://codespaces.new/Ratan-patel/ratan-os-vm/tree/main
