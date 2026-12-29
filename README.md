@@ -2,6 +2,13 @@
 
 Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launcher for authorized security labs, defensive testing, and RatanSec OS / Ratan OS testing.
 
+## v2.9.0 — 2026 AI-Native & Hardened Workstation Upgrades
+- **`vmctl mlbom`**: Generates **CycloneDX v1.7 AI/ML-BOM + CBOM** (`specVersion: "1.7"`, FIPS 203/204/205 PQC levels, local LLM/red-team/supply-chain binary inventory, `OWASP ASI01-ASI10` & `MCP 2026-07-28` metadata).
+- **`vmctl ai-tools [--json]`**: Audits 20 modern tools across AI Red-Teaming (**Garak**, **Promptfoo**, **PyRIT**, **DeepTeam**), SAST/Supply-Chain (**OpenGrep**, **Syft**, **Grype**, **OSV-Scanner**, **Cosign**, **SLSA v1.2 `slsa-verifier`**), Isolation/eBPF (**`bubblewrap`**, **Tetragon**, **Falco**), and Local AI (**Ollama**, **`llama-cli`**).
+- **`vmctl mcp-audit <file>`**: Offline comment-stripped, negation-aware auditor for **`MCP 2026-07-28`** (stateless core, `tasks/get`+`tasks/update` vs legacy `tasks/result`, OAuth 2.1 RFC 9728/8707/9207, Origin guard, token passthrough, tool poisoning) + **`OWASP Agentic Top 10 (2026) ASI01–ASI10`**.
+- **`vm-cockpit.py` v2.9.0 (`:8090`, direct login on `127.0.0.1`)**: Added **VM Escape & Auto-Size Guard** (`/api/escape-check`, `/api/profile`), **2026 Arsenal & ML-BOM 1.7 download** (`/api/ai-tools`, `/api/mlbom`), **Agentic/MCP Auditor** (`/api/agentic-audit`), and **Built-In Free AI Copilot** (`/api/ai-ask` via keyless Gemini backend with Python-side **OWASP ASI03 secret redaction**).
+- **`.devcontainer/setup.sh`**: Pre-installs **`bubblewrap` (`bwrap`)** and `python3-venv`, plus optional `--with-ai-tools` arsenal check.
+
 ## Auto-Sized Codespaces Profiles (4 GB / 8 GB / 16 GB+)
 
 `vmctl` automatically detects host RAM & CPU count from `/proc/meminfo` and `nproc` so the same Codespace config never OOM-crashes on a 4 GB free tier and scales up cleanly on 16 GB+ machines:

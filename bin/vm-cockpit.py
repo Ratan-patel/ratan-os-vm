@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ratan OS Cloud VM Command Center (vm-cockpit v2.8.1)
+Ratan OS Cloud VM Command Center (vm-cockpit v2.9.0)
 Zero-dependency loopback Web UI for managing Ratan OS Cloud VM (QEMU + noVNC)
 inside GitHub Codespaces or localhost. No password required on 127.0.0.1
 (GitHub Codespaces already protects private forwarded ports via OAuth).
@@ -24,8 +24,10 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+import urllib.error
+import urllib.request
 
-VERSION = "2.8.1"
+VERSION = "2.9.0"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 ISO_NAME = "Ratan-OS-Lite-GUI-7.3-amd64.iso"
 ISO_EXPECTED_SHA256 = "687c763c7c139d6a9a8d6c86d24a241763eb9dcb1e75efc91ac16400116551f7"
@@ -53,7 +55,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ratan OS Cloud VM Command Center v2.8</title>
+  <title>Ratan OS AI-Native VM Command Center v2.9</title>
   <style>
     :root { --bg:#04070e; --panel:#0b1322; --panel2:#101b30; --line:#1c2e4e; --txt:#edf3ff; --dim:#93a8cc; --accent:#37f2a1; --cyan:#22d3ee; --amber:#ffba49; --red:#ff6b86; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
     * { box-sizing:border-box; }
@@ -88,7 +90,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <body>
   <header>
     <div>
-      <h1>🖥️ Ratan OS Cloud VM Command Center v2.8</h1>
+      <h1>🖥️ Ratan OS AI-Native VM Command Center v2.9</h1>
       <p class="sub">Turnkey QEMU + noVNC Lab · Direct Login (no password on 127.0.0.1) · Authorized testing only</p>
     </div>
     <div class="badges">
@@ -170,8 +172,44 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <div class="row"><button class="primary" id="btn-sbom" type="button">Verify Manifest</button></div>
         <pre class="out" id="sbom-out">Paste JSON and click Verify Manifest.</pre>
       </section>
+
+      <section class="card">
+        <h2>7. VM Escape &amp; Auto-Sizing Guard</h2>
+        <p class="sub">Checks QEMU sandbox, isolation &amp; host headroom (2026 QEMU/vhost CVE defense).</p>
+        <div class="row">
+          <button class="primary" id="btn-escape" type="button">Run Escape Check</button>
+          <button id="btn-profile-v2" type="button">Auto-Size Profile</button>
+        </div>
+        <pre class="out" id="esc-out">Run check to inspect QEMU runtime isolation.</pre>
+      </section>
+
+      <section class="card">
+        <h2>8. 2026 AI &amp; Supply-Chain Arsenal + ML-BOM</h2>
+        <p class="sub">Audits Garak, Promptfoo, PyRIT, OpenGrep, Syft, Grype, OSV, Cosign, SLSA v1.2, bwrap, eBPF.</p>
+        <div class="row">
+          <button class="primary" id="btn-aitools" type="button">Scan Arsenal</button>
+          <button id="btn-mlbom" type="button">Download ML-BOM 1.7</button>
+        </div>
+        <pre class="out" id="aitools-out">Click "Scan Arsenal" to inspect installed 2026 tooling.</pre>
+      </section>
+
+      <section class="card">
+        <h2>9. OWASP ASI01–10 &amp; MCP 2026-07-28 Auditor</h2>
+        <label for="mcp-in">Paste agent / MCP config JSON, YAML, or policy</label>
+        <textarea id="mcp-in" placeholder='{"transport":"https://mcp.example.com","mode":"stateless","auth":"OAuth 2.1 PKCE RFC 9728","origin_allowlist":["https://app.example.com"]}'></textarea>
+        <div class="row"><button class="primary" id="btn-mcp-audit" type="button">Audit MCP + Agentic</button></div>
+        <pre class="out" id="mcp-out">Paste config and click Audit MCP + Agentic.</pre>
+      </section>
+
+      <section class="card">
+        <h2>10. Built-In Free AI Copilot (ASI03 Guard)</h2>
+        <label for="ai-q">Ask in Hinglish or English (zero API key — secrets redacted outbound)</label>
+        <textarea id="ai-q" placeholder="e.g. QEMU -sandbox aur MCP 2026-07-28 ke best hardening tips batao"></textarea>
+        <div class="row"><button class="primary" id="btn-ai-ask" type="button">Ask Free AI</button></div>
+        <pre class="out" id="ai-out">Built-in Gemini backend active (keyless + ASI03 outbound secret redaction).</pre>
+      </section>
     </div>
-    <footer>Ratan OS Cloud VM Command Center v2.8.0 · Zero pip dependencies · Loopback hardened</footer>
+    <footer>Ratan OS AI-Native VM Command Center v2.9.0 · Zero pip dependencies · Loopback hardened</footer>
   </main>
   <script>
   (() => {
@@ -233,7 +271,59 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         try {
           const r = await api("/api/vm/start", { mode: b.dataset.boot });
           $("ctrl-out").textContent = r.output || "Started.";
-          loadStatus();
+      
+    $("btn-escape").addEventListener("click", async () => {
+      $("esc-out").textContent = "Checking VM escape heuristics...";
+      try { const r = await api("/api/escape-check"); $("esc-out").textContent = r.output || "OK"; }
+      catch (e) { $("esc-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-profile-v2").addEventListener("click", async () => {
+      try { const r = await api("/api/profile"); $("esc-out").textContent = r.output || ""; }
+      catch (e) { $("esc-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-aitools").addEventListener("click", async () => {
+      $("aitools-out").textContent = "Scanning 2026 AI & security arsenal...";
+      try {
+        const r = await api("/api/ai-tools");
+        const d = r.result || {};
+        const lines = [`Installed: ${d.installed || 0}/${d.total || 0}`];
+        (d.tools || []).forEach((t) => lines.push(`[${t.installed ? "OK  " : "MISS"}] ${t.name} (${t.category}) — ${t.installed ? t.path : t.install}`));
+        $("aitools-out").textContent = lines.join("\n");
+      } catch (e) { $("aitools-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-mlbom").addEventListener("click", async () => {
+      try {
+        const r = await api("/api/mlbom");
+        const blob = new Blob([JSON.stringify(r.result, null, 2)], { type: "application/vnd.cyclonedx+json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "ratan-os-vm-mlbom-1.7.cdx.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        $("aitools-out").textContent = "Downloaded CycloneDX 1.7 AI/ML-BOM + CBOM (" + ((r.result.components || []).length) + " components).";
+      } catch (e) { $("aitools-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-mcp-audit").addEventListener("click", async () => {
+      $("mcp-out").textContent = "Auditing MCP 2026-07-28 & OWASP ASI01-ASI10...";
+      try {
+        const r = await api("/api/agentic-audit", { payload: $("mcp-in").value });
+        $("mcp-out").textContent = JSON.stringify(r.result, null, 2);
+      } catch (e) { $("mcp-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-ai-ask").addEventListener("click", async () => {
+      const q = $("ai-q").value.trim();
+      if (!q) return;
+      $("btn-ai-ask").disabled = true;
+      $("ai-out").textContent = "Redacting secrets (ASI03) & querying Built-In Free AI...";
+      try {
+        const r = await api("/api/ai-ask", { prompt: q });
+        const tag = r.redacted ? ` · ASI03 redacted ${r.redacted} secret(s)` : "";
+        $("ai-out").textContent = `[${r.provider || "Built-In AI"}${tag}]\n\n${r.reply || ""}`;
+      } catch (e) { $("ai-out").textContent = "Error: " + e.message; }
+      finally { $("btn-ai-ask").disabled = false; }
+    });
+
+    loadStatus();
         } catch (e) { $("ctrl-out").textContent = "Error: " + e.message; }
         finally { b.disabled = false; }
       });
@@ -350,6 +440,72 @@ def vm_iso_status(vm_dir: Path) -> str:
 
 
 _ISO_CACHE: dict[str, object] = {}
+
+
+
+AI_ENDPOINTS = (
+    "https://free-super-agent-ratan.vercel.app/api/chat",
+    "https://ratan-patel.vercel.app/api/chat",
+)
+
+SECRET_RULES = (
+    ("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("GH_TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("API_KEY", re.compile(r"\bsk-(?:ant-|or-v1-|proj-)?[A-Za-z0-9_-]{16,}\b")),
+    ("GROQ_KEY", re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b")),
+    ("HF_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("GOOGLE_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")),
+    ("AWS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*")),
+    ("BEARER_TOKEN", re.compile(r"(Bearer\s+)[A-Za-z0-9._-]{20,}", re.I)),
+    ("DB_URL", re.compile(r"\b(?:postgres|postgresql|mysql|mongodb|redis)(?:\+\w+)?://[^\s\"'`]+", re.I)),
+)
+
+
+def redact_secrets(text: str) -> tuple[str, int]:
+    out = str(text or "")
+    count = 0
+    for label, rx in SECRET_RULES:
+        def _repl(m):
+            nonlocal count
+            count += 1
+            if label == "BEARER_TOKEN":
+                return m.group(1) + "[REDACTED_TOKEN]"
+            return f"[REDACTED_{label}]"
+        out = rx.sub(_repl, out)
+    return out, count
+
+
+def ask_builtin_ai(prompt: str) -> dict:
+    clean, redacted = redact_secrets(prompt[:6000])
+    payload = json.dumps({
+        "messages": [{"role": "user", "content": clean}],
+        "mode": "security",
+        "system": (
+            "You are Ratan OS VM AI Copilot v2.9 (authorized cybersecurity, Linux/QEMU hardening, "
+            "OWASP Agentic ASI01-ASI10, MCP 2026-07-28, CycloneDX 1.7 CBOM/ML-BOM). "
+            "Reply concisely in Hinglish or English matching the user. Never provide destructive/unauthorized payloads."
+        ),
+    }).encode("utf-8")
+    last_err = "All built-in AI backends unreachable."
+    for url in AI_ENDPOINTS:
+        try:
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=18) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+                reply = data.get("reply") or data.get("text") or data.get("message") or ""
+                if not reply and isinstance(data.get("choices"), list) and data["choices"]:
+                    reply = data["choices"][0].get("message", {}).get("content", "")
+                if reply:
+                    return {"ok": True, "reply": str(reply), "provider": url.split("/")[2], "redacted": redacted}
+        except Exception as exc:
+            last_err = str(exc)
+    return {"ok": False, "error": last_err, "redacted": redacted}
 
 
 def make_handler(auth_token: str, novnc_port: int):
@@ -482,6 +638,24 @@ def make_handler(auth_token: str, novnc_port: int):
                 p = run_vmctl(["logs"], timeout=10)
                 out = (p.stdout + p.stderr).strip()
                 return self._send_json({"ok": True, "output": out[-8000:] if out else "(no logs yet)"})
+            if path == "/api/profile":
+                p = run_vmctl(["profile"], timeout=10)
+                return self._send_json({"ok": p.returncode == 0, "output": (p.stdout + p.stderr).strip()})
+            if path == "/api/escape-check":
+                p = run_vmctl(["escape-check"], timeout=15)
+                return self._send_json({"ok": p.returncode == 0, "output": (p.stdout + p.stderr).strip()})
+            if path == "/api/ai-tools":
+                p = run_vmctl(["ai-tools", "--json"], timeout=12)
+                try:
+                    return self._send_json({"ok": True, "result": json.loads(p.stdout)})
+                except json.JSONDecodeError:
+                    return self._send_json({"error": (p.stdout + p.stderr).strip() or "ai-tools failed"}, 500)
+            if path == "/api/mlbom":
+                p = run_vmctl(["mlbom"], timeout=12)
+                try:
+                    return self._send_json({"ok": True, "result": json.loads(p.stdout)})
+                except json.JSONDecodeError:
+                    return self._send_json({"error": (p.stdout + p.stderr).strip() or "mlbom failed"}, 500)
             return self._send_json({"error": "Not found"}, 404)
 
         def do_POST(self) -> None:
@@ -564,6 +738,32 @@ def make_handler(auth_token: str, novnc_port: int):
                 except json.JSONDecodeError:
                     res = {"raw": (p.stdout + p.stderr).strip(), "exit_code": p.returncode}
                 return self._send_json({"ok": p.returncode == 0, "result": res}, 200 if p.returncode == 0 else 400)
+
+            if path == "/api/agentic-audit":
+                payload = str(body.get("payload", "")).strip()
+                if not payload:
+                    return self._send_json({"error": "Empty config payload"}, 400)
+                tf_path = ""
+                try:
+                    with tempfile.NamedTemporaryFile("w", suffix=".conf", delete=False, encoding="utf-8") as tf:
+                        tf.write(payload)
+                        tf_path = tf.name
+                    p = run_vmctl(["mcp-audit", tf_path], timeout=12)
+                finally:
+                    if tf_path:
+                        Path(tf_path).unlink(missing_ok=True)
+                try:
+                    res = json.loads(p.stdout)
+                except json.JSONDecodeError:
+                    return self._send_json({"error": (p.stdout + p.stderr).strip() or "mcp-audit failed"}, 500)
+                return self._send_json({"ok": p.returncode == 0, "result": res})
+
+            if path == "/api/ai-ask":
+                prompt = str(body.get("prompt", "")).strip()
+                if not prompt:
+                    return self._send_json({"error": "Empty prompt"}, 400)
+                res = ask_builtin_ai(prompt)
+                return self._send_json(res, 200 if res.get("ok") else 502)
 
             return self._send_json({"error": "Not found"}, 404)
 
