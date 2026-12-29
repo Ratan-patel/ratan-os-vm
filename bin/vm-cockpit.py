@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ratan OS Cloud VM Command Center (vm-cockpit v2.8.0)
+Ratan OS Cloud VM Command Center (vm-cockpit v3.0.0)
 Zero-dependency loopback Web UI for managing Ratan OS Cloud VM (QEMU + noVNC)
 inside GitHub Codespaces or localhost. No password required on 127.0.0.1
 (GitHub Codespaces already protects private forwarded ports via OAuth).
@@ -24,8 +24,9 @@ import tempfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+import urllib.request
 
-VERSION = "2.8.0"
+VERSION = "3.0.0"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 ISO_NAME = "Ratan-OS-Lite-GUI-7.3-amd64.iso"
 ISO_EXPECTED_SHA256 = "687c763c7c139d6a9a8d6c86d24a241763eb9dcb1e75efc91ac16400116551f7"
@@ -53,7 +54,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ratan OS Cloud VM Command Center v2.8</title>
+  <title>RatanSec Unified Cloud Workstation v3.0</title>
   <style>
     :root { --bg:#04070e; --panel:#0b1322; --panel2:#101b30; --line:#1c2e4e; --txt:#edf3ff; --dim:#93a8cc; --accent:#37f2a1; --cyan:#22d3ee; --amber:#ffba49; --red:#ff6b86; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
     * { box-sizing:border-box; }
@@ -88,17 +89,30 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <body>
   <header>
     <div>
-      <h1>🖥️ Ratan OS Cloud VM Command Center v2.8</h1>
+      <h1>🖥️ RatanSec Unified Cloud Workstation v3.0</h1>
       <p class="sub">Turnkey QEMU + noVNC Lab · Direct Login (no password on 127.0.0.1) · Authorized testing only</p>
     </div>
     <div class="badges">
       <span class="pill ok" id="b-auth">Auth: Direct Loopback</span>
       <span class="pill" id="b-vm">VM: Checking...</span>
-      <a class="btn primary" id="novnc-link" href="http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale" target="_blank" rel="noopener noreferrer">Open Desktop (noVNC :6080)</a>
+      <a class="btn primary" id="vajra-link" href="http://127.0.0.1:8080/" target="_blank" rel="noopener noreferrer">Operation Vajra (:8080)</a>
+      <a class="btn" id="ratansec-link" href="http://127.0.0.1:8000/" target="_blank" rel="noopener noreferrer">RatanSec OS (:8000)</a>
+      <a class="btn" id="novnc-link" href="http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale" target="_blank" rel="noopener noreferrer">Desktop (:6080)</a>
     </div>
   </header>
   <main>
     <div class="grid">
+      <section class="card" style="grid-column:1 / -1">
+        <h2>⚡ Unified Workstation Services (Zero Password on Loopback)</h2>
+        <div class="row" id="suite-row">
+          <span class="pill" id="s-vajra">Operation Vajra :8080 — checking…</span>
+          <span class="pill" id="s-ratansec">RatanSec OS :8000 — checking…</span>
+          <span class="pill" id="s-desktop">Ratan OS VM :6080 — checking…</span>
+          <button id="btn-restart-suite" type="button">↻ Start / Restart Vajra + RatanSec OS</button>
+        </div>
+        <pre class="out" id="suite-out" style="display:none"></pre>
+      </section>
+
       <section class="card">
         <h2>1. VM Telemetry &amp; Assets</h2>
         <div class="kpis">
@@ -171,7 +185,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         <pre class="out" id="sbom-out">Paste JSON and click Verify Manifest.</pre>
       </section>
     </div>
-    <footer>Ratan OS Cloud VM Command Center v2.8.0 · Zero pip dependencies · Loopback hardened</footer>
+    <footer>RatanSec Unified Cloud Workstation v3.0.0 · Zero pip dependencies · Loopback hardened</footer>
   </main>
   <script>
   (() => {
@@ -198,14 +212,20 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       return data;
     }
 
-    function updateNoVncHref(port) {
+    function portUrl(port, path = "/") {
       const host = location.hostname;
       if (host.endsWith(".app.github.dev")) {
         const mapped = host.replace(/-\d+\.app\.github\.dev$/, `-${port}.app.github.dev`);
-        $("novnc-link").href = `https://${mapped}/vnc.html?autoconnect=1&resize=scale`;
-      } else {
-        $("novnc-link").href = `http://127.0.0.1:${port}/vnc.html?autoconnect=1&resize=scale`;
+        return `https://${mapped}${path}`;
       }
+      return `http://127.0.0.1:${port}${path}`;
+    }
+    function updateLinks(svcs, novncPort) {
+      $("novnc-link").href = portUrl(novncPort || 6080, "/vnc.html?autoconnect=1&resize=scale");
+      const vp = (svcs && svcs.vajra && svcs.vajra.port) || 8080;
+      const rp = (svcs && svcs.ratansec && svcs.ratansec.port) || 8000;
+      $("vajra-link").href = portUrl(vp, "/");
+      $("ratansec-link").href = portUrl(rp, "/");
     }
 
     async function loadStatus() {
@@ -218,7 +238,17 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         $("k-accel").textContent = (d.info && d.info.accel ? d.info.accel : "tcg").toUpperCase();
         $("k-disk").textContent = d.disk_free || "—";
         $("k-iso").textContent = d.iso_status || "MISSING";
-        updateNoVncHref(d.novnc_port || 6080);
+        updateLinks(d.services, d.novnc_port || 6080);
+        if (d.services) {
+          const v = d.services.vajra || {};
+          const r = d.services.ratansec || {};
+          $("s-vajra").textContent = v.up ? `Operation Vajra :${v.port} — LIVE (${v.version || "v2.11"})` : `Operation Vajra :${v.port} — offline`;
+          $("s-vajra").className = "pill " + (v.up ? "ok" : "warn");
+          $("s-ratansec").textContent = r.up ? `RatanSec OS :${r.port} — LIVE` : `RatanSec OS :${r.port} — offline`;
+          $("s-ratansec").className = "pill " + (r.up ? "ok" : "warn");
+          $("s-desktop").textContent = d.vm_running ? `Ratan OS VM :${d.novnc_port || 6080} — RUNNING` : `Ratan OS VM :${d.novnc_port || 6080} — stopped`;
+          $("s-desktop").className = "pill " + (d.vm_running ? "ok" : "warn");
+        }
         $("status-out").textContent = d.raw_status || JSON.stringify(d, null, 2);
       } catch (e) {
         $("status-out").textContent = "Error: " + e.message;
@@ -226,6 +256,16 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     }
 
     $("btn-refresh").addEventListener("click", loadStatus);
+    $("btn-restart-suite").addEventListener("click", async () => {
+      const out = $("suite-out");
+      out.style.display = "block";
+      out.textContent = "Starting/restarting Operation Vajra + RatanSec OS...";
+      try {
+        const r = await api("/api/suite/restart", {});
+        out.textContent = r.output || "Suite restart triggered.";
+        setTimeout(loadStatus, 1800);
+      } catch (e) { out.textContent = "Error: " + e.message; }
+    });
     document.querySelectorAll("[data-boot]").forEach((b) => {
       b.addEventListener("click", async () => {
         b.disabled = true;
@@ -325,6 +365,30 @@ def run_vmctl(args: list[str], timeout: int = 30) -> subprocess.CompletedProcess
         env=env,
         shell=False,
     )
+
+
+def probe_local_json(port: int, path: str) -> tuple[bool, dict]:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=0.8) as resp:
+            if resp.status == 200:
+                try:
+                    return True, json.loads(resp.read().decode("utf-8", "replace"))
+                except json.JSONDecodeError:
+                    return True, {}
+    except Exception:
+        pass
+    return False, {}
+
+
+def suite_services_status() -> dict:
+    vajra_port = int(os.environ.get("RATAN_VAJRA_PORT", "8080"))
+    ratansec_port = int(os.environ.get("RATAN_RATANSEC_PORT", "8000"))
+    v_up, v_data = probe_local_json(vajra_port, "/healthz")
+    r_up, r_data = probe_local_json(ratansec_port, "/api/status")
+    return {
+        "vajra": {"port": vajra_port, "up": v_up, "version": str(v_data.get("version", ""))},
+        "ratansec": {"port": ratansec_port, "up": r_up, "auth_required": bool(r_data.get("auth_required", False))},
+    }
 
 
 def vm_iso_status(vm_dir: Path) -> str:
@@ -463,6 +527,7 @@ def make_handler(auth_token: str, novnc_port: int):
                     "disk_free": disk_free,
                     "iso_status": vm_iso_status(vm_dir),
                     "toolkit_present": TOOLKIT_DIR.is_dir(),
+                    "services": suite_services_status(),
                     "info": info,
                     "raw_status": raw_status,
                 })
@@ -564,6 +629,16 @@ def make_handler(auth_token: str, novnc_port: int):
                 except json.JSONDecodeError:
                     res = {"raw": (p.stdout + p.stderr).strip(), "exit_code": p.returncode}
                 return self._send_json({"ok": p.returncode == 0, "result": res}, 200 if p.returncode == 0 else 400)
+
+            if path == "/api/suite/restart":
+                ws_bin = shutil.which("ratan-workstation")
+                if not ws_bin:
+                    cand = Path(__file__).resolve().parent.parent / ".devcontainer" / "start-desktop.sh"
+                    if not cand.is_file():
+                        return self._send_json({"error": "ratan-workstation launcher not found"}, 404)
+                    ws_bin = str(cand)
+                p = subprocess.run(["bash", ws_bin, "--suite-only"], capture_output=True, text=True, timeout=30, shell=False)
+                return self._send_json({"ok": p.returncode == 0, "output": (p.stdout + p.stderr).strip()}, 200 if p.returncode == 0 else 500)
 
             return self._send_json({"error": "Not found"}, 404)
 

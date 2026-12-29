@@ -2,7 +2,7 @@
 
 Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launcher for authorized security labs, defensive testing, and RatanSec OS / Ratan OS (`v1.7.0`) testing.
 
-## Features (v2.8.0)
+## Features (v3.0.0 — Unified All-in-One Workstation)
 
 - **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `doctor`, `snapshot`, `verify`, `harden-check`, `releases`, `checksums`, `portcheck`, `info`, `env`, `check-iso`, `download`, `ssh`, `logs`
 - **Auto-accelerated QEMU** — detects `/dev/kvm` automatically and falls back cleanly to `tcg`
@@ -22,9 +22,11 @@ Launch the turnkey **4-core / 16 GB / 32 GB** cloud lab with **Ratan OS Lite GUI
 
 | Port | Service | Auth |
 |------|---------|------|
-| `8090` | **Ratan OS VM Command Center** (`bin/vm-cockpit.py`) | Direct Login on `127.0.0.1` (GitHub OAuth private port) |
-| `6080` | **Ratan OS Lite GUI 7.3 Desktop** (noVNC) | Loopback `127.0.0.1` |
-| `8000` | Guest RatanSec OS Cockpit forward | Guest VM |
+| `8090` | **Unified Workstation Command Center** (`bin/vm-cockpit.py` v3.0.0) | Direct Login on `127.0.0.1` |
+| `8080` | **Operation Vajra v2.11.0 Web UI** (60 tools, Free Auto AI) | Direct Login (`VAJRA_TOKEN=""`) |
+| `8000` | **RatanSec OS v2.7.0 Dashboard** (Free Auto AI) | Direct Login (`APP_PASSWORD=""`) |
+| `6080` | **Ratan OS Lite GUI 7.3 Desktop** (QEMU **8 GB RAM** + noVNC) | Loopback `127.0.0.1` |
+| `8001` | Guest VM Cockpit forward (`guest :8000 -> host :8001`) | Guest VM |
 | `2222` | Guest VM SSH forward | SSH key / `RATAN_SSH_STRICT` |
 
 ## Quick Start
@@ -49,6 +51,12 @@ vmctl start ratansec
 Maintained by **[Ratan Kumar Patel](https://ratan-patel.github.io/)** — Ethical Hacker, AI Red Team Lead & Dark Web Researcher (CEH v12 · [**Swastik Equator**](https://swastik-equator.vercel.app/)).
 
 Learn hands-on with this tool at **[RatanSec Academy](https://ratan-patel.github.io/academy.html)** — [Master’s RS-MS 600](https://ratan-patel.github.io/masters-curriculum.html) · [Research Fellowship](https://ratan-patel.github.io/research-curriculum.html) · [Theory Library](https://ratan-patel.github.io/theory.html).
+
+## v3.0.0 Unified All-in-One Cloud Workstation
+- Combined **Ratan OS Lite GUI 7.3 VM (`:6080`, 8 GB RAM)**, **Operation Vajra v2.11.0 (`:8080`, 60 tools)**, **RatanSec OS v2.7.0 (`:8000`)**, **SuperAgent v2.7**, **RATAN CLI v2.8**, and **Workstation Command Center (`:8090`)** into **one single 4-core / 16 GB GitHub Codespace** with **zero passwords** on private loopback `127.0.0.1`.
+- Moved guest QEMU Cockpit forward from `:8000` to `:8001` to eliminate host port collisions with RatanSec OS.
+- Added live service health probing (`vajra` + `ratansec` + `desktop`), smart Codespace URL mapping, and safe `POST /api/suite/restart` to `bin/vm-cockpit.py` v3.0.0.
+- Installed global CLI shims in `/usr/local/bin`: `ratan-workstation`, `vmctl`, `ratan-vm-cockpit`, `ratan-vm-desktop`, `vajra`, `ratan-agent`, `superagent`.
 
 ## v2.8.0 Upgrades
 - Added zero-dependency **`bin/vm-cockpit.py`** (`/usr/local/bin/ratan-vm-cockpit`, port `8090`) — passwordless direct login on private loopback `127.0.0.1`, Host/Origin CSRF checks, strict CSP/`nosniff`/`DENY`, `shell=False` fixed argv execution, live QEMU telemetry, boot mode switcher, snapshots, `harden-check` + SARIF 2.1.0 download, CVSS v4.0 + EPSS v4 + CISA KEV triage, and CycloneDX 1.6/1.7 & OpenVEX verifier.

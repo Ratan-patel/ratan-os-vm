@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.8.0"
+VMCTL_VERSION="3.0.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 DISK_IMG="${VM_DIR}/ratan-disk.qcow2"
 PID_FILE="${VM_DIR}/qemu.pid"
@@ -1363,7 +1363,7 @@ PY
 
 cmd_hardening_profile() {
   cat <<'EOF'
-Ratan OS Cloud VM Hardening Profile (vmctl v2.8.0):
+RatanSec Unified Cloud Workstation Hardening Profile (vmctl v3.0.0):
   1. Verify SHA-256 checksums before boot: vmctl verify <image> <sha256>
   2. Restrict host dirs/disks: chmod 700 "$RATAN_VM_DIR" && chmod 600 "$RATAN_VM_DIR/ratan-disk.qcow2"
   3. Keep forwarded ports loopback-only (SSH :2222, Cockpit :8000, noVNC :6080)
