@@ -13,8 +13,12 @@ chmod 700 "${VM_DIR}" 2>/dev/null || true
 if [[ -f "${RUNTIME_ENV}" ]]; then
   while IFS='=' read -r k v; do
     case "$k" in
-      RATAN_QEMU_SANDBOX) [[ -z "${RATAN_QEMU_SANDBOX:-}" ]] && RATAN_QEMU_SANDBOX="$v" ;;
-      RATAN_VM_ISOLATED)  [[ -z "${RATAN_VM_ISOLATED:-}" ]] && RATAN_VM_ISOLATED="$v" ;;
+      RATAN_QEMU_SANDBOX)
+        if [[ -z "${RATAN_QEMU_SANDBOX:-}" ]]; then RATAN_QEMU_SANDBOX="$v"; fi
+        ;;
+      RATAN_VM_ISOLATED)
+        if [[ -z "${RATAN_VM_ISOLATED:-}" ]]; then RATAN_VM_ISOLATED="$v"; fi
+        ;;
     esac
   done < "${RUNTIME_ENV}"
 fi
@@ -30,6 +34,13 @@ MEASURE_LOG="${VM_DIR}/attestation-measurement.log"
 SSH_PORT="${RATAN_SSH_PORT:-2222}"
 COCKPIT_PORT="${RATAN_COCKPIT_PORT:-8000}"
 NOVNC_PORT="${RATAN_NOVNC_PORT:-6080}"
+for _pvar in SSH_PORT COCKPIT_PORT NOVNC_PORT; do
+  _pval="${!_pvar}"
+  if [[ ! "${_pval}" =~ ^[0-9]+$ ]] || (( _pval < 1 || _pval > 65535 )); then
+    echo "[vmctl] ERROR: Invalid port ${_pvar}=${_pval} (expected 1..65535)" >&2
+    exit 2
+  fi
+done
 SANDBOX="${RATAN_QEMU_SANDBOX:-off}"
 ISOLATED="${RATAN_VM_ISOLATED:-off}"
 ALPINE_URL="https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-virt-3.21.0-x86_64.iso"
@@ -471,6 +482,7 @@ cmd_start() {
   if is_running "${PID_FILE}"; then
     echo "VM already running (PID $(cat "${PID_FILE}"))."; cmd_status; return 0
   fi
+  rm -f "${PID_FILE}" "${QMP_SOCK}"
 
   qemu_args+=(-M pc -accel "$accel" -m "$ram" -smp "$cpus" -vga std -vnc 127.0.0.1:0 -daemonize -pidfile "${PID_FILE}" -D "${LOG_FILE}")
   qemu_args+=(-qmp "unix:${QMP_SOCK},server,nowait")
@@ -681,7 +693,30 @@ cmd_harden_check() {
   [[ "$disk_perm" != "missing" && "$disk_perm" != "unknown" && "${disk_perm: -1}" != "0" ]] && { score=$((score-15)); recs+=("Restrict disk permissions (chmod 600) — currently ${disk_perm}."); }
   [[ "$vmdir_perm" != "missing" && "$vmdir_perm" != "unknown" && "${vmdir_perm: -1}" != "0" ]] && { score=$((score-10)); recs+=("Restrict VM directory permissions (chmod 700) — currently ${vmdir_perm}."); }
   recs_joined="$(printf '%s\n' "${recs[@]}")"
-  if [[ "$mode" == "--json" ]]; then
+  if [[ "$mode" == "--sarif" ]]; then
+    python3 - "$VMCTL_VERSION" "$score" "$pqc_ssh" "$is_root" "$disk_perm" "$vmdir_perm" <<'PY'
+import json, sys
+v, score, pqc, root, dperm, vperm = sys.argv[1:7]
+results = []
+if pqc != "true":
+    results.append({"ruleId": "VMCTL-PQC-KEX", "level": "warning", "message": {"text": "Host OpenSSH lacks hybrid PQC KEX (mlkem768x25519-sha256 / sntrup761x25519-sha256)."}})
+if root == "true":
+    results.append({"ruleId": "VMCTL-RUN-ROOT", "level": "warning", "message": {"text": "Avoid running vmctl as root; use an unprivileged user."}})
+if dperm not in ("missing", "unknown") and dperm[-1] != "0":
+    results.append({"ruleId": "VMCTL-DISK-PERM", "level": "error", "message": {"text": f"Disk image permissions too open ({dperm}); run chmod 600."}})
+if vperm not in ("missing", "unknown") and vperm[-1] != "0":
+    results.append({"ruleId": "VMCTL-DIR-PERM", "level": "error", "message": {"text": f"VM directory permissions too open ({vperm}); run chmod 700."}})
+print(json.dumps({
+    "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+    "version": "2.1.0",
+    "runs": [{
+        "tool": {"driver": {"name": "vmctl", "version": v}},
+        "properties": {"hardening_score": max(0, int(score))},
+        "results": results,
+    }],
+}, indent=2))
+PY
+  elif [[ "$mode" == "--json" ]]; then
     python3 - "$VMCTL_VERSION" "$accel" "$pqc_ssh" "$disk_perm" "$vmdir_perm" "$is_root" "$score" "$SSH_PORT" "$COCKPIT_PORT" "$NOVNC_PORT" "$recs_joined" <<'PY'
 import json, sys
 v, accel, pqc, dperm, vperm, root, score, sp, cp, np, rtxt = sys.argv[1:12]
@@ -838,7 +873,7 @@ Usage:
   vmctl releases                                      Official Ratan OS / RatanSec image URLs
   vmctl checksums                                     Official SHA-256 manifest URLs
   vmctl portcheck                                     SSH/Cockpit/noVNC port usage
-  vmctl harden-check [--json]                         PQC SSH KEX, perms, hardening score
+  vmctl harden-check [--json|--sarif]                 PQC SSH KEX, perms, hardening score/SARIF
   vmctl hardening-profile                             Lab hardening checklist
   vmctl verify-sbom <file.json>                       Validate CycloneDX 1.6/1.7 SBOM or OpenVEX
   vmctl sbom <path>                                   Generate CycloneDX 1.7 SBOM

@@ -1,5 +1,5 @@
 {
-  "name": "Ratan OS Cloud VM (v2.8 — Auto-Sized 4GB/8GB/16GB+)",
+  "name": "Ratan OS Cloud VM (v2.8.1 — Auto-Sized + Command Center)",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
   "hostRequirements": {
     "cpus": 2,
@@ -11,8 +11,13 @@
   },
   "postCreateCommand": "bash .devcontainer/setup.sh",
   "postStartCommand": "bash .devcontainer/setup.sh --start-only",
-  "forwardPorts": [6080, 8000, 2222],
+  "forwardPorts": [8090, 6080, 8000, 2222],
   "portsAttributes": {
+    "8090": {
+      "label": "Ratan OS VM Command Center",
+      "onAutoForward": "openPreview",
+      "visibility": "private"
+    },
     "6080": {
       "label": "Ratan OS Desktop (noVNC)",
       "onAutoForward": "notify",

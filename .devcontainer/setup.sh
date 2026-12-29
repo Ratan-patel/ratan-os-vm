@@ -15,13 +15,15 @@ if [[ "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
 fi
 
 if [[ "$START_ONLY" -eq 0 ]]; then
-  echo "🚀 Ratan OS Cloud VM Setup v2.8 (Auto-Sized 4GB/8GB/16GB+ + Hardened Loopback)"
+  echo "🚀 Ratan OS Cloud VM Setup v2.8.1 (Auto-Sized + Command Center + Hardened Loopback)"
   $SUDO apt-get update -qq
   $SUDO apt-get install -y -qq --no-install-recommends \
     qemu-system-x86 qemu-utils websockify novnc curl jq tmux ripgrep shellcheck openssl nmap python3 ca-certificates
   $SUDO install -m 0755 "${ROOT}/bin/vmctl" /usr/local/bin/vmctl
-elif [[ ! -x /usr/local/bin/vmctl ]]; then
-  $SUDO install -m 0755 "${ROOT}/bin/vmctl" /usr/local/bin/vmctl
+  $SUDO install -m 0755 "${ROOT}/bin/vm-cockpit.py" /usr/local/bin/ratan-vm-cockpit
+else
+  [[ -x /usr/local/bin/vmctl ]] || $SUDO install -m 0755 "${ROOT}/bin/vmctl" /usr/local/bin/vmctl
+  [[ -x /usr/local/bin/ratan-vm-cockpit ]] || $SUDO install -m 0755 "${ROOT}/bin/vm-cockpit.py" /usr/local/bin/ratan-vm-cockpit
 fi
 
 echo ""
@@ -29,24 +31,4 @@ vmctl profile
 echo ""
 vmctl doctor
 echo ""
-
-# Auto-start lightweight Alpine lab if QEMU is installed and no VM is already running.
-if command -v qemu-system-x86_64 >/dev/null 2>&1; then
-  if ! vmctl status | grep -q "running"; then
-    vmctl start alpine || echo "⚠ Auto-boot skipped (run 'vmctl start alpine' or 'vmctl start ratansec' manually)."
-  else
-    vmctl status
-  fi
-fi
-
-cat <<'EOF'
-
-==================================================================
-✅ Ratan OS Cloud VM READY (All ports loopback + private visibility)
-   noVNC Desktop : Ports tab -> 6080 (private)
-   RatanSec OS   : vmctl stop && vmctl start ratansec   (port 8000)
-   Profile/RAM   : vmctl profile  (4GB->2G, 8GB->3-4G, 16GB+->6-8G)
-   Security      : vmctl harden-check | vmctl sandbox on | vmctl isolate on
-   Audit / BOM   : vmctl sbom . | vmctl escape-check | vmctl measure
-==================================================================
-EOF
+bash "${ROOT}/.devcontainer/start-desktop.sh"

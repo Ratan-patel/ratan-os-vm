@@ -15,13 +15,14 @@ assert_contains() {
 }
 
 echo "1. Syntax & JSON checks..."
-bash -n "$ROOT/bin/vmctl" "$ROOT/.devcontainer/setup.sh"
+bash -n "$ROOT/bin/vmctl" "$ROOT/.devcontainer/setup.sh" "$ROOT/.devcontainer/start-desktop.sh"
+python3 -m py_compile "$ROOT/bin/vm-cockpit.py"
 python3 -m json.tool "$ROOT/.devcontainer/devcontainer.json" >/dev/null
 python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["hostRequirements"]["memory"] == "4gb"
-for p in ("6080", "8000", "2222"):
+for p in ("8090", "6080", "8000", "2222"):
     assert d["portsAttributes"][p]["visibility"] == "private", p
 ' "$ROOT/.devcontainer/devcontainer.json"
 
@@ -64,6 +65,39 @@ fi
 [[ "$(stat -c '%a' "$RATAN_VM_DIR/disk-secret.json")" == "600" ]]
 
 "$ROOT/bin/vmctl" harden-check --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.8.0" and d["check"]=="harden-check" and len(d["recommendations"])>=3 and "pqc_standards" in d'
+"$ROOT/bin/vmctl" harden-check --sarif | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.1.0" and "hardening_score" in d["runs"][0]["properties"]'
+if RATAN_SSH_PORT=invalid "$ROOT/bin/vmctl" version >/dev/null 2>&1; then
+  echo "FAIL: invalid RATAN_SSH_PORT should be rejected" >&2
+  exit 1
+fi
+PATH="$ROOT/bin:$PATH" python3 - "$ROOT/bin/vm-cockpit.py" <<'PY'
+import importlib.util, json, threading, urllib.request, sys
+spec = importlib.util.spec_from_file_location("vm_cockpit", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+srv = mod.create_server(host="127.0.0.1", port=0, token="", novnc_port=6080)
+port = srv.server_address[1]
+t = threading.Thread(target=srv.serve_forever, daemon=True)
+t.start()
+try:
+    h = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5).read())
+    assert h["ok"] is True and h["service"] == "ratan-vm-cockpit"
+    st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=8).read())
+    assert st["ok"] is True and st["info"]["version"] == "2.8.0"
+    sarif = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/harden-check?fmt=sarif", timeout=8).read())
+    assert sarif["ok"] is True and sarif["result"]["version"] == "2.1.0"
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/triage",
+        data=json.dumps({"cvss": 9.5, "epss": 40, "kev": True}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    tri = json.loads(urllib.request.urlopen(req, timeout=8).read())
+    assert tri["ok"] is True and tri["result"]["priority"] == "P0-Immediate"
+finally:
+    srv.shutdown()
+    srv.server_close()
+print("vm-cockpit HTTP smoke test PASSED")
+PY
 "$ROOT/bin/vmctl" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.8.0" and "auto_sizing" in d and "ports" in d'
 assert_contains "RATAN_VM_DIR=" "$ROOT/bin/vmctl" env
 assert_contains "QEMU" "$ROOT/bin/vmctl" status
