@@ -472,10 +472,21 @@ cmd_audit() {
 
 cmd_start() {
   local mode="${1:-alpine}"
-  local accel ram cpus qemu_args=()
+  local accel ram cpus host_mb req_mb qemu_args=()
   accel="${QEMU_ACCEL:-$(detect_accel)}"
   ram="${RATAN_VM_RAM:-$(auto_ram_spec "$mode")}"
   cpus="${RATAN_VM_CPUS:-$(auto_cpus_spec)}"
+  host_mb="$(detect_host_ram_mb)"
+  if [[ "$ram" =~ ^([0-9]+)[mM]$ ]]; then
+    req_mb="${BASH_REMATCH[1]}"
+  elif [[ "$ram" =~ ^([0-9]+)[gG]$ ]]; then
+    req_mb="$(( ${BASH_REMATCH[1]} * 1024 ))"
+  else
+    req_mb=0
+  fi
+  if (( req_mb > 0 && host_mb > 0 && req_mb > host_mb - 1536 )); then
+    log "WARN: Requested RAM (${ram}) leaves <1.5 GB headroom on ${host_mb} MB host; recommended: $(auto_ram_spec "$mode")"
+  fi
 
   command -v qemu-system-x86_64 >/dev/null 2>&1 || { echo "qemu-system-x86_64 not installed (run: bash .devcontainer/setup.sh)" >&2; exit 2; }
 

@@ -1,0 +1,54 @@
+{
+  "name": "Ratan OS 16GB Pro VM (RatanSec 8GB + Command Center + Vajra Ready)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "16gb",
+    "storage": "32gb"
+  },
+  "containerEnv": {
+    "RATAN_VM_DIR": "/home/vscode/.local/share/ratan-vm",
+    "RATAN_VM_MODE": "ratansec",
+    "RATAN_VM_RAM": "8192M",
+    "RATAN_VM_CPUS": "4",
+    "RATAN_QEMU_SANDBOX": "on"
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/setup.sh --start-only",
+  "forwardPorts": [8090, 6080, 8000, 2222],
+  "portsAttributes": {
+    "8090": {
+      "label": "Ratan OS VM Command Center",
+      "onAutoForward": "openPreview",
+      "visibility": "private"
+    },
+    "6080": {
+      "label": "Ratan OS Desktop (noVNC)",
+      "onAutoForward": "notify",
+      "visibility": "private"
+    },
+    "8000": {
+      "label": "RatanSec OS Cockpit",
+      "onAutoForward": "silent",
+      "visibility": "private"
+    },
+    "2222": {
+      "label": "VM SSH Forward",
+      "onAutoForward": "silent",
+      "visibility": "private"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "files.eol": "\n"
+      },
+      "extensions": [
+        "ms-python.python",
+        "timonwong.shellcheck"
+      ]
+    }
+  },
+  "remoteUser": "vscode"
+}

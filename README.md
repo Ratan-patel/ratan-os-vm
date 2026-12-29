@@ -14,7 +14,13 @@ Codespaces- and Devcontainer-ready **QEMU + noVNC** cloud virtual machine launch
 
 Override anytime via `RATAN_VM_RAM=4096M RATAN_VM_CPUS=4 vmctl start ratansec`.
 
-## Features (v2.8.0)
+## Dedicated 16 GB Pro Codespace Profile
+
+Click **`Code → Codespaces → … → New with options… → Dev container configuration → Ratan OS 16GB Pro VM`** (`.devcontainer/pro-16gb/devcontainer.json`):
+- **4 CPUs · 16 GB RAM · 32 GB Storage** — boots **RatanSec OS (`ratansec`)** with **`8192M` RAM / `4` vCPU / QEMU Sandbox ON**, leaving **8 GB headroom** for VS Code, **VM Command Center (`8090`)**, **noVNC (`6080`)**, and companion CLI/Vajra tools.
+- All forwarded ports (`8090`, `6080`, `8000`, `2222`) remain **`private`**.
+
+## Features (v2.8.1)
 
 - **`vmctl` CLI manager** (`bin/vmctl`) — `start`, `stop`, `status`, `profile`, `doctor`, `snapshot`, `verify`, `measure`, `ssh`, `logs`, `sbom`, `vex`, `verify-sbom`, `sandbox`, `isolate`, `encrypt`, `provision`, `triage`, `escape-check`, `audit`, `memdump`
 - **Hardened Codespaces defaults** — `visibility: "private"` on all forwarded ports (`6080` noVNC, `8000` Cockpit, `2222` SSH), VNC bound to `127.0.0.1:0`, hostfwd bound to `127.0.0.1`, `chmod 700` VM dir, `chmod 600` disks/secrets/env, `HTTPS`-only SSRF-guarded downloads
