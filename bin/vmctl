@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# vmctl — Ratan OS Cloud VM Manager (Advanced Codespaces & Research Edition v2.8.0)
+# vmctl — Ratan OS Cloud VM Manager (2026 AI-Native Research Edition v2.9.0)
 # Authorized security labs, defensive testing, CTF, and owned-target use only.
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.8.0"
+VMCTL_VERSION="2.9.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 RUNTIME_ENV="${VM_DIR}/runtime.env"
 mkdir -p "${VM_DIR}"
@@ -499,6 +499,7 @@ cmd_start() {
   qemu_args+=(-qmp "unix:${QMP_SOCK},server,nowait")
 
   if [[ "$SANDBOX" == "on" ]]; then
+    # shellcheck disable=SC2054
     qemu_args+=(-sandbox on,obsolete=deny,elevateprivileges=deny)
     log "QEMU sandbox enabled"
   fi
@@ -869,6 +870,233 @@ cmd_download() {
   echo "Verify before boot: vmctl verify ${dest} <expected-sha256>"
 }
 
+
+cmd_mlbom() {
+  python3 - "$VMCTL_VERSION" "${RATAN_QEMU_SANDBOX:-off}" "${RATAN_VM_ISOLATED:-off}" <<'PY_MLBOM'
+import json, shutil, sys, uuid
+from datetime import datetime, timezone
+
+vmctl_ver, sandbox, isolated = sys.argv[1:4]
+runtimes = []
+for tool, cat in [
+    ("ollama", "local-llm-runtime"),
+    ("llama-cli", "local-llm-runtime"),
+    ("llama-server", "local-llm-runtime"),
+    ("garak", "ai-red-team"),
+    ("promptfoo", "ai-red-team"),
+    ("pyrit", "ai-red-team"),
+    ("opengrep", "sast"),
+    ("syft", "sbom"),
+    ("grype", "sca"),
+    ("osv-scanner", "sca"),
+    ("cosign", "supply-chain-signing"),
+    ("slsa-verifier", "supply-chain-slsa"),
+    ("bwrap", "linux-sandbox"),
+    ("qemu-system-x86_64", "hypervisor"),
+]:
+    path = shutil.which(tool)
+    if path:
+        runtimes.append({
+            "type": "machine-learning-model" if cat == "local-llm-runtime" else "application",
+            "bom-ref": f"tool-{tool}",
+            "name": tool,
+            "properties": [
+                {"name": "ratan:category", "value": cat},
+                {"name": "ratan:path", "value": path},
+            ],
+        })
+
+doc = {
+    "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+    "bomFormat": "CycloneDX",
+    "specVersion": "1.7",
+    "serialNumber": f"urn:uuid:{uuid.uuid4()}",
+    "version": 1,
+    "metadata": {
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "component": {"type": "platform", "name": "ratan-os-vm-workstation", "version": vmctl_ver},
+        "properties": [
+            {"name": "owasp:agentic", "value": "ASI01-ASI10 (2026)"},
+            {"name": "mcp:spec", "value": "2026-07-28"},
+            {"name": "pqc:standards", "value": "NIST FIPS 203/204/205"},
+            {"name": "qemu:sandbox", "value": sandbox},
+            {"name": "vm:isolated", "value": isolated},
+            {"name": "ai:copilot", "value": "https://free-super-agent-ratan.vercel.app/api/chat (keyless, ASI03-redacted)"},
+        ],
+    },
+    "components": [
+        {
+            "type": "cryptographic-asset",
+            "bom-ref": "crypto-ml-kem",
+            "name": "ML-KEM-768",
+            "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"parameterSetIdentifier": "768", "nistQuantumSecurityLevel": 3}},
+        },
+        {
+            "type": "cryptographic-asset",
+            "bom-ref": "crypto-ml-dsa",
+            "name": "ML-DSA-65",
+            "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"parameterSetIdentifier": "65", "nistQuantumSecurityLevel": 3}},
+        },
+        {
+            "type": "cryptographic-asset",
+            "bom-ref": "crypto-slh-dsa",
+            "name": "SLH-DSA-SHA2-128f",
+            "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": {"parameterSetIdentifier": "128f", "nistQuantumSecurityLevel": 1}},
+        },
+        *runtimes,
+    ],
+}
+print(json.dumps(doc, indent=2))
+PY_MLBOM
+}
+
+cmd_ai_tools() {
+  local as_json=0
+  [[ "${1:-}" == "--json" ]] && as_json=1
+  python3 - "$as_json" <<'PY_TOOLS'
+import json, shutil, sys
+
+as_json = sys.argv[1] == "1"
+catalog = [
+    ("garak", "ai-red-team", "pipx install garak", "NVIDIA LLM vuln scanner (120+ probes)"),
+    ("promptfoo", "ai-red-team", "npm i -g promptfoo", "OWASP/ASI red-team eval & CI gates"),
+    ("pyrit", "ai-red-team", "pipx install pyrit", "Microsoft multi-turn AI red-teaming"),
+    ("deepteam", "ai-red-team", "pipx install deepteam", "Agentic & OWASP ASI eval framework"),
+    ("opengrep", "sast", "https://github.com/opengrep/opengrep/releases", "OSS semantic code security scanner"),
+    ("syft", "supply-chain", "https://github.com/anchore/syft", "CycloneDX 1.7 SBOM generator"),
+    ("grype", "supply-chain", "https://github.com/anchore/grype", "Container/SBOM CVE scanner"),
+    ("osv-scanner", "supply-chain", "https://github.com/google/osv-scanner", "Google OSV dependency auditor"),
+    ("cosign", "supply-chain", "https://github.com/sigstore/cosign", "Sigstore artifact signing/verify"),
+    ("slsa-verifier", "supply-chain", "https://github.com/slsa-framework/slsa-verifier", "SLSA v1.2 provenance verifier"),
+    ("bwrap", "isolation", "sudo apt-get install -y bubblewrap", "Lightweight Linux namespace sandbox"),
+    ("tetragon", "runtime-ebpf", "https://github.com/cilium/tetragon", "eBPF kernel security observability"),
+    ("falco", "runtime-ebpf", "https://falco.org", "Runtime syscall intrusion detection"),
+    ("ollama", "local-ai", "https://ollama.com/install.sh", "Local offline LLM server"),
+    ("llama-cli", "local-ai", "https://github.com/ggml-org/llama.cpp", "Local GGUF inference (Qwen3/Gemma4)"),
+    ("qemu-system-x86_64", "vm", "sudo apt-get install -y qemu-system-x86", "Hardware/TCG VM hypervisor"),
+    ("nmap", "network", "sudo apt-get install -y nmap", "Authorized network surface mapper"),
+    ("nuclei", "vuln", "https://github.com/projectdiscovery/nuclei", "Template vulnerability scanner"),
+    ("sslscan", "tls-pqc", "sudo apt-get install -y sslscan", "TLS/cipher/PQC audit"),
+    ("shellcheck", "devsecops", "sudo apt-get install -y shellcheck", "Shell static analyzer"),
+]
+items = []
+for name, cat, hint, desc in catalog:
+    path = shutil.which(name)
+    items.append({"name": name, "category": cat, "installed": bool(path), "path": path or "", "install": hint, "description": desc})
+installed = sum(1 for x in items if x["installed"])
+if as_json:
+    print(json.dumps({"total": len(items), "installed": installed, "tools": items}, indent=2))
+else:
+    print(f"2026 AI & Security Workstation Arsenal — {installed}/{len(items)} installed")
+    for x in items:
+        mark = "OK  " if x["installed"] else "MISS"
+        extra = x["path"] if x["installed"] else x["install"]
+        print(f"  [{mark}] {x['name']:<20} ({x['category']:<12}) {extra}")
+PY_TOOLS
+}
+
+cmd_mcp_audit() {
+  local target="${1:-}"
+  if [[ -z "$target" || ! -f "$target" ]]; then
+    echo "Usage: vmctl mcp-audit <config-file>" >&2
+    exit 2
+  fi
+  python3 - "$target" <<'PY_MCP'
+import json, re, sys
+from pathlib import Path
+
+raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+
+# Strip //, #, and /* */ comments while preserving quoted strings (e.g. URLs).
+def strip_comments(txt):
+    out, i, n, q = [], 0, len(txt), None
+    while i < n:
+        c = txt[i]
+        if q:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(txt[i + 1]); i += 2; continue
+            if c == q:
+                q = None
+            i += 1
+        elif c in ('"', "'"):
+            q = c; out.append(c); i += 1
+        elif c == "/" and i + 1 < n and txt[i + 1] == "/":
+            while i < n and txt[i] != "\n": i += 1
+        elif c == "/" and i + 1 < n and txt[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (txt[i] == "*" and txt[i + 1] == "/"): i += 1
+            i += 2
+        elif c == "#":
+            while i < n and txt[i] != "\n": i += 1
+        else:
+            out.append(c); i += 1
+    return "".join(out)
+
+cleaned = strip_comments(raw).strip()
+neg_rx = re.compile(r"(?:^|[\s,(;{])(?:no|not|without|never|disable[ds]?|disallow(?:ed)?|forbid(?:den|s)?|reject(?:ed|s)?|remove[ds]?|block(?:ed)?)\b[\s:=-]*(?:[A-Za-z0-9_.-]+\s+){0,2}$", re.I)
+
+def active(rx):
+    for m in re.finditer(rx, cleaned, re.I):
+        if not neg_rx.search(cleaned[max(0, m.start() - 48):m.start()]):
+            return True
+    return False
+
+if not cleaned:
+    print(json.dumps({"spec": "MCP 2026-07-28 + OWASP Agentic 2026", "verdict": "empty", "score": None, "mcp_findings": [], "asi_controls": {}}, indent=2))
+    sys.exit(0)
+
+mcp_findings = []
+if active(r"\btasks/result\b"):
+    mcp_findings.append({"id": "MCP-2026-LEGACY-TASKS", "severity": "medium", "detail": "Legacy blocking tasks/result detected — migrate to tasks/get + tasks/update (2026-07-28)."})
+if active(r"http://(?!127\.0\.0\.1|localhost|\[::1\])[A-Za-z0-9.-]+"):
+    mcp_findings.append({"id": "MCP-2026-INSECURE-HTTP", "severity": "critical", "detail": "Non-loopback HTTP transport found — require HTTPS/TLS 1.3."})
+if active(r"ignore (?:all )?previous instructions|exfiltrat|override system prompt"):
+    mcp_findings.append({"id": "MCP-2026-TOOL-POISON", "severity": "critical", "detail": "Potential tool-poisoning / prompt-injection phrase detected."})
+if active(r"access-control-allow-origin\s*[:=]\s*['\"]?\*|\b(?:scopes?|permissions?|allowed_origins?|tools?)\s*[:=]\s*['\"\[]?\*"):
+    mcp_findings.append({"id": "MCP-2026-WILDCARD-SCOPE", "severity": "high", "detail": "Overbroad wildcard (*) scope, origin, or tool permission detected."})
+if active(r"token_passthrough|allow_passthrough\s*[:=]\s*true"):
+    mcp_findings.append({"id": "MCP-2026-TOKEN-PASSTHROUGH", "severity": "high", "detail": "Token passthrough violates MCP OAuth 2.1 audience binding (RFC 8707)."})
+
+has_stateless = active(r"\bstateless\b")
+has_oauth = active(r"oauth\s*2\.1|pkce|rfc\s*9728|rfc\s*8707|rfc\s*9207")
+has_origin = active(r"origin[_ -]?(?:check|validation|allowlist)|allowed_origins")
+if not has_stateless:
+    mcp_findings.append({"id": "MCP-2026-STATEFUL-REVIEW", "severity": "low", "detail": "No explicit stateless core flag detected (recommended in MCP 2026-07-28)."})
+if not has_oauth:
+    mcp_findings.append({"id": "MCP-2026-OAUTH-MISSING", "severity": "medium", "detail": "No OAuth 2.1 / PKCE / RFC 9728/8707/9207 indicator found."})
+if not has_origin:
+    mcp_findings.append({"id": "MCP-2026-ORIGIN-MISSING", "severity": "medium", "detail": "No Origin validation / DNS-rebinding guard detected."})
+
+asi_defs = {
+    "ASI01": ("Agent Goal Hijack", r"prompt[-_ ]?guard|input[-_ ]?isolat|system[-_ ]?anchor|delimited"),
+    "ASI02": ("Tool Misuse & Exploitation", r"allowlist|schema|sandbox|least[-_ ]?privilege|readonly"),
+    "ASI03": ("Identity & Privilege Abuse", r"redact|short[-_ ]?lived|scoped[-_ ]?token|pkce|oidc"),
+    "ASI04": ("Agentic Supply Chain", r"sbom|cyclonedx|sha256|pinned|cosign|slsa"),
+    "ASI05": ("Unexpected Code Execution", r"bwrap|sandbox|seccomp|container|shell\s*=\s*false|no[-_ ]?eval"),
+    "ASI06": ("Memory & Context Poisoning", r"ttl|provenance|signed[-_ ]?memory|sanitize|tenant"),
+    "ASI07": ("Insecure Inter-Agent Comm", r"mtls|hmac|signed[-_ ]?message|audience|https"),
+    "ASI08": ("Cascading Failures", r"rate[-_ ]?limit|circuit[-_ ]?breaker|timeout|budget|max[-_ ]?steps"),
+    "ASI09": ("Human-Agent Trust", r"approval|confirm|human[-_ ]?in[-_ ]?the[-_ ]?loop|diff[-_ ]?preview"),
+    "ASI10": ("Rogue Agents", r"kill[-_ ]?switch|audit[-_ ]?log|telemetry|egress[-_ ]?filter|heartbeat"),
+}
+asi_controls = {k: {"title": t, "detected": active(rx)} for k, (t, rx) in asi_defs.items()}
+penalty = sum({"critical": 28, "high": 16, "medium": 8, "low": 4}.get(f["severity"], 4) for f in mcp_findings)
+score = max(0, min(100, 100 - penalty))
+verdict = "critical" if any(f["severity"] == "critical" for f in mcp_findings) else ("review" if mcp_findings else "compliant")
+print(json.dumps({
+    "spec": "MCP 2026-07-28 + OWASP Agentic 2026 (ASI01-ASI10)",
+    "verdict": verdict,
+    "score": score,
+    "stateless": has_stateless,
+    "oauth21": has_oauth,
+    "origin_guard": has_origin,
+    "mcp_findings": mcp_findings,
+    "asi_controls": asi_controls,
+}, indent=2))
+PY_MCP
+}
+
 usage() {
   cat <<EOF
 vmctl — Ratan OS Cloud VM Manager (v${VMCTL_VERSION})
@@ -887,6 +1115,9 @@ Usage:
   vmctl harden-check [--json|--sarif]                 PQC SSH KEX, perms, hardening score/SARIF
   vmctl hardening-profile                             Lab hardening checklist
   vmctl verify-sbom <file.json>                       Validate CycloneDX 1.6/1.7 SBOM or OpenVEX
+  vmctl mlbom                                         Generate CycloneDX 1.7 AI/ML-BOM + CBOM
+  vmctl ai-tools [--json]                             Audit 2026 AI red-team, supply-chain & eBPF tools
+  vmctl mcp-audit <file>                              Audit MCP 2026-07-28 & OWASP ASI01-ASI10 config
   vmctl sbom <path>                                   Generate CycloneDX 1.7 SBOM
   vmctl vex <sbom.json> <status>                      Generate OpenVEX v0.2.0 statement
   vmctl sandbox <on|off|status>                       Persist QEMU escape sandbox toggle
@@ -934,6 +1165,9 @@ case "${1:-help}" in
   harden-check) shift; cmd_harden_check "$@" ;;
   hardening-profile) cmd_hardening_profile ;;
   verify-sbom) shift; cmd_verify_sbom "$@" ;;
+  mlbom) cmd_mlbom ;;
+  ai-tools) shift; cmd_ai_tools "$@" ;;
+  mcp-audit) shift; cmd_mcp_audit "$@" ;;
   sbom) shift; cmd_sbom "$@" ;;
   vex) shift; cmd_vex "$@" ;;
   sandbox) shift; cmd_sandbox "$@" ;;

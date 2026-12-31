@@ -5,10 +5,66 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Run vmctl syntax & test suite
+      - name: Bash syntax check
+        run: bash -n bin/vmctl .devcontainer/setup.sh .devcontainer/start-desktop.sh tests/test_vmctl.sh
+      - name: ShellCheck
+        run: shellcheck -S warning bin/vmctl .devcontainer/setup.sh .devcontainer/start-desktop.sh tests/test_vmctl.sh
+      - name: Compile and smoke-test VM Command Center cockpit
+        run: |
+          python3 -m py_compile bin/vm-cockpit.py
+          python3 - <<'PY'
+          import importlib.util, json, threading, urllib.request
+          spec = importlib.util.spec_from_file_location("vm_cockpit", "bin/vm-cockpit.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          srv = mod.create_server(host="127.0.0.1", port=0, token="")
+          port = srv.server_address[1]
+          threading.Thread(target=srv.serve_forever, daemon=True).start()
+          try:
+              hz = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=3).read())
+              assert hz["ok"] is True and hz["version"] == "2.9.0" and hz["auth_required"] is False, hz
+              html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3).read().decode("utf-8")
+              assert "Command Center v2.9" in html
+              red, cnt = mod.redact_secrets("token ghp_1234567890abcdefghij12345")
+              assert cnt == 1 and "[REDACTED_GH_TOKEN]" in red, (red, cnt)
+              ml = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/mlbom", timeout=5).read())
+              assert ml["ok"] is True and ml["result"]["specVersion"] == "1.7"
+              at = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ai-tools", timeout=5).read())
+              assert at["ok"] is True and at["result"]["total"] >= 18
+              print("vm-cockpit v2.9.0 smoke OK", hz)
+          finally:
+              srv.shutdown()
+              srv.server_close()
+          PY
+      - name: Run vmctl test suite
         run: bash tests/test_vmctl.sh
+      - name: Validate devcontainer.json
+        run: python3 -m json.tool .devcontainer/devcontainer.json >/dev/null
+      - name: Validate AndroidManifest.xml
+        run: python3 -c 'import xml.etree.ElementTree as ET; ET.parse("android/app/src/main/AndroidManifest.xml"); print("AndroidManifest.xml OK")'
+      - name: Validate extracted JS in Android WebView index.html
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, tempfile, os
+          html = open("android/app/src/main/assets/web/index.html", encoding="utf-8").read()
+          scripts = re.findall(r"<script\b[^>]*>(.*?)</script>", html, flags=re.I | re.S)
+          assert scripts, "No <script> blocks found"
+          for idx, code in enumerate(scripts, 1):
+              with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+                  tf.write(code)
+                  path = tf.name
+              try:
+                  subprocess.run(["node", "--check", path], check=True)
+                  print(f"script[{idx}] OK")
+              finally:
+                  os.unlink(path)
+          PY
