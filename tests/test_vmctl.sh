@@ -28,7 +28,7 @@ for p in ("8090", "6080", "8000", "2222"):
 
 echo "2. Help, status, doctor, version, releases, checksums, portcheck, info, profile..."
 assert_contains "snapshot" "$ROOT/bin/vmctl" help
-assert_contains "vmctl 2.9.0" "$ROOT/bin/vmctl" version
+assert_contains "vmctl 3.0.0" "$ROOT/bin/vmctl" version
 assert_contains "ratansec-os-1.0.0-amd64.qcow2" "$ROOT/bin/vmctl" releases
 assert_contains "SHA256SUMS" "$ROOT/bin/vmctl" checksums
 assert_contains "ssh" "$ROOT/bin/vmctl" portcheck
@@ -64,7 +64,7 @@ if grep -q "SuperSecretLabPass99!" <<< "$ENC_OUT"; then
 fi
 [[ "$(stat -c '%a' "$RATAN_VM_DIR/disk-secret.json")" == "600" ]]
 
-"$ROOT/bin/vmctl" harden-check --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.9.0" and d["check"]=="harden-check" and len(d["recommendations"])>=3 and "pqc_standards" in d'
+"$ROOT/bin/vmctl" harden-check --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="3.0.0" and d["check"]=="harden-check" and len(d["recommendations"])>=3 and "pqc_standards" in d'
 "$ROOT/bin/vmctl" harden-check --sarif | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.1.0" and "hardening_score" in d["runs"][0]["properties"]'
 if RATAN_SSH_PORT=invalid "$ROOT/bin/vmctl" version >/dev/null 2>&1; then
   echo "FAIL: invalid RATAN_SSH_PORT should be rejected" >&2
@@ -83,7 +83,7 @@ try:
     h = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=5).read())
     assert h["ok"] is True and h["service"] == "ratan-vm-cockpit"
     st = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=8).read())
-    assert st["ok"] is True and st["info"]["version"] == "2.9.0"
+    assert st["ok"] is True and st["info"]["version"] == "3.0.0"
     sarif = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/harden-check?fmt=sarif", timeout=8).read())
     assert sarif["ok"] is True and sarif["result"]["version"] == "2.1.0"
     req = urllib.request.Request(
@@ -98,7 +98,7 @@ finally:
     srv.server_close()
 print("vm-cockpit HTTP smoke test PASSED")
 PY
-"$ROOT/bin/vmctl" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="2.9.0" and "auto_sizing" in d and "ports" in d'
+"$ROOT/bin/vmctl" info --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="3.0.0" and "auto_sizing" in d and "ports" in d and "a2a" in d["standards"] and "cisa_sbom" in d["standards"]'
 assert_contains "RATAN_VM_DIR=" "$ROOT/bin/vmctl" env
 assert_contains "QEMU" "$ROOT/bin/vmctl" status
 assert_contains "ACCEL" "$ROOT/bin/vmctl" doctor
@@ -121,7 +121,6 @@ if [[ -f "$ROOT/../ratan-os/scripts/build_data_iso.py" ]]; then
   assert_contains "joliet=True" "$ROOT/bin/vmctl" check-iso "$TMPDIR_TEST/test.iso"
 fi
 
-echo "ratan-os-vm tests PASSED."
 echo "5. v2.9.0 AI-native checks (mlbom, ai-tools, mcp-audit)..."
 "$ROOT/bin/vmctl" mlbom | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["bomFormat"]=="CycloneDX" and d["specVersion"]=="1.7" and d["serialNumber"].startswith("urn:uuid:") and any(c["name"]=="ML-KEM-768" for c in d["components"])'
 "$ROOT/bin/vmctl" ai-tools --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["total"]>=18 and isinstance(d["tools"], list)'
@@ -136,3 +135,7 @@ cat > "$TMP_MCP" <<'EOF'
 EOF
 "$ROOT/bin/vmctl" mcp-audit "$TMP_MCP" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["verdict"]=="critical" and d["score"]<50, d'
 rm -f "$TMP_MCP"
+
+echo "6. v3.0.0 late-2026 standards tests (a2a-audit, sbom-cisa, llm2026-check, cockpit JS/API)..."
+python3 "$ROOT/tests/test_v3_standards.py"
+echo "ratan-os-vm v3.0.0 tests PASSED."

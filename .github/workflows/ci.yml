@@ -31,16 +31,16 @@ jobs:
           threading.Thread(target=srv.serve_forever, daemon=True).start()
           try:
               hz = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=3).read())
-              assert hz["ok"] is True and hz["version"] == "2.9.0" and hz["auth_required"] is False, hz
+              assert hz["ok"] is True and hz["version"] == "3.0.0" and hz["auth_required"] is False, hz
               html = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3).read().decode("utf-8")
-              assert "Command Center v2.9" in html
+              assert "Command Center v3.0" in html
               red, cnt = mod.redact_secrets("token ghp_1234567890abcdefghij12345")
               assert cnt == 1 and "[REDACTED_GH_TOKEN]" in red, (red, cnt)
               ml = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/mlbom", timeout=5).read())
               assert ml["ok"] is True and ml["result"]["specVersion"] == "1.7"
               at = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ai-tools", timeout=5).read())
               assert at["ok"] is True and at["result"]["total"] >= 18
-              print("vm-cockpit v2.9.0 smoke OK", hz)
+              print("vm-cockpit v3.0.0 smoke OK", hz)
           finally:
               srv.shutdown()
               srv.server_close()
@@ -48,7 +48,9 @@ jobs:
       - name: Run vmctl test suite
         run: bash tests/test_vmctl.sh
       - name: Validate devcontainer.json
-        run: python3 -m json.tool .devcontainer/devcontainer.json >/dev/null
+        run: |
+          python3 -m json.tool .devcontainer/devcontainer.json >/dev/null
+          python3 -c 'import json; d=json.load(open(".devcontainer/devcontainer.json")); assert "v3.0.0" in d["name"], d["name"]'
       - name: Validate AndroidManifest.xml
         run: python3 -c 'import xml.etree.ElementTree as ET; ET.parse("android/app/src/main/AndroidManifest.xml"); print("AndroidManifest.xml OK")'
       - name: Validate extracted JS in Android WebView index.html

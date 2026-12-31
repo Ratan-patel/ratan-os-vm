@@ -1,5 +1,5 @@
 {
-  "name": "Ratan OS Cloud VM (v2.8.1 — Auto-Sized + Command Center)",
+  "name": "Ratan OS Cloud VM (v3.0.0 — Late-2026 Standards + Command Center)",
   "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
   "hostRequirements": {
     "cpus": 2,
