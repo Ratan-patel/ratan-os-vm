@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Ratan OS Cloud VM Command Center (vm-cockpit v2.9.0)
+Ratan OS Cloud VM Command Center (vm-cockpit v3.0.0)
 Zero-dependency loopback Web UI for managing Ratan OS Cloud VM (QEMU + noVNC)
 inside GitHub Codespaces or localhost. No password required on 127.0.0.1
 (GitHub Codespaces already protects private forwarded ports via OAuth).
@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 import urllib.error
 import urllib.request
 
-VERSION = "2.9.0"
+VERSION = "3.0.0"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 ISO_NAME = "Ratan-OS-Lite-GUI-7.3-amd64.iso"
 ISO_EXPECTED_SHA256 = "687c763c7c139d6a9a8d6c86d24a241763eb9dcb1e75efc91ac16400116551f7"
@@ -55,7 +55,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ratan OS AI-Native VM Command Center v2.9</title>
+  <title>Ratan OS AI-Native VM Command Center v3.0</title>
   <style>
     :root { --bg:#04070e; --panel:#0b1322; --panel2:#101b30; --line:#1c2e4e; --txt:#edf3ff; --dim:#93a8cc; --accent:#37f2a1; --cyan:#22d3ee; --amber:#ffba49; --red:#ff6b86; --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
     * { box-sizing:border-box; }
@@ -90,8 +90,8 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 <body>
   <header>
     <div>
-      <h1>🖥️ Ratan OS AI-Native VM Command Center v2.9</h1>
-      <p class="sub">Turnkey QEMU + noVNC Lab · Direct Login (no password on 127.0.0.1) · Authorized testing only</p>
+      <h1>🖥️ Ratan OS AI-Native VM Command Center v3.0</h1>
+      <p class="sub">Turnkey QEMU + noVNC Lab · Direct Login (no password on 127.0.0.1) · Late-2026 Standards · Authorized testing only</p>
     </div>
     <div class="badges">
       <span class="pill ok" id="b-auth">Auth: Direct Loopback</span>
@@ -204,12 +204,39 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       <section class="card">
         <h2>10. Built-In Free AI Copilot (ASI03 Guard)</h2>
         <label for="ai-q">Ask in Hinglish or English (zero API key — secrets redacted outbound)</label>
-        <textarea id="ai-q" placeholder="e.g. QEMU -sandbox aur MCP 2026-07-28 ke best hardening tips batao"></textarea>
+        <textarea id="ai-q" placeholder="e.g. A2A v1.0, CISA 2026 SBOM aur OWASP LLM 2026 ke best hardening tips batao"></textarea>
         <div class="row"><button class="primary" id="btn-ai-ask" type="button">Ask Free AI</button></div>
         <pre class="out" id="ai-out">Built-in Gemini backend active (keyless + ASI03 outbound secret redaction).</pre>
       </section>
+
+      <section class="card">
+        <h2>11. A2A v1.0.0 Agent Card Auditor</h2>
+        <label for="a2a-in">Paste Linux Foundation A2A v1.0.0 Agent Card JSON</label>
+        <textarea id="a2a-in" placeholder='{"name":"lab-agent","version":"1.0.0","supportedInterfaces":[{"url":"https://agent.example.com/a2a"}]}'></textarea>
+        <div class="row"><button class="primary" id="btn-a2a-audit" type="button">Audit A2A Card</button></div>
+        <pre class="out" id="a2a-out" aria-live="polite">Validates required fields, HTTPS/SSRF, auth schemes, and skill tool-poisoning.</pre>
+      </section>
+
+      <section class="card">
+        <h2>12. CISA July 2026 SBOM (17-Field) Validator</h2>
+        <label for="cisa-in">Paste CycloneDX 1.7 or SPDX 3.0.1 JSON</label>
+        <textarea id="cisa-in" placeholder='{"bomFormat":"CycloneDX","specVersion":"1.7","version":1,"components":[]}'></textarea>
+        <div class="row"><button class="primary" id="btn-cisa-audit" type="button">Validate CISA 2026</button></div>
+        <pre class="out" id="cisa-out" aria-live="polite">Checks 17 minimum elements, transitive deps, SWID deprecation, OpenVEX, &amp; DTrack v4 EOL.</pre>
+      </section>
+
+      <section class="card">
+        <h2>13. OWASP LLM Top 10 2026 + MCP + PQC</h2>
+        <label for="llm26-in">Paste snippet (or click Scan Repo to check workspace)</label>
+        <textarea id="llm26-in" placeholder="e.g. subprocess.run(cmd, shell=True) or el.innerHTML = out"></textarea>
+        <div class="row">
+          <button class="primary" id="btn-llm26-repo" type="button">Scan Repo</button>
+          <button id="btn-llm26-paste" type="button">Scan Snippet</button>
+        </div>
+        <pre class="out" id="llm26-out" aria-live="polite">Checks LLM01:2026–LLM10:2026, OWASP MCP Top 10, &amp; NIST PQC (FIPS 203/204/205, 206, HQC).</pre>
+      </section>
     </div>
-    <footer>Ratan OS AI-Native VM Command Center v2.9.0 · Zero pip dependencies · Loopback hardened</footer>
+    <footer>Ratan OS AI-Native VM Command Center v3.0.0 · Zero pip dependencies · Loopback hardened</footer>
   </main>
   <script>
   (() => {
@@ -271,7 +298,14 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         try {
           const r = await api("/api/vm/start", { mode: b.dataset.boot });
           $("ctrl-out").textContent = r.output || "Started.";
-      
+          loadStatus();
+        } catch (e) {
+          $("ctrl-out").textContent = "Error: " + e.message;
+        } finally {
+          b.disabled = false;
+        }
+      });
+    });
     $("btn-escape").addEventListener("click", async () => {
       $("esc-out").textContent = "Checking VM escape heuristics...";
       try { const r = await api("/api/escape-check"); $("esc-out").textContent = r.output || "OK"; }
@@ -322,11 +356,33 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       } catch (e) { $("ai-out").textContent = "Error: " + e.message; }
       finally { $("btn-ai-ask").disabled = false; }
     });
-
-    loadStatus();
-        } catch (e) { $("ctrl-out").textContent = "Error: " + e.message; }
-        finally { b.disabled = false; }
-      });
+    $("btn-a2a-audit").addEventListener("click", async () => {
+      $("a2a-out").textContent = "Auditing A2A v1.0.0 Agent Card...";
+      try {
+        const r = await api("/api/a2a-audit", { payload: $("a2a-in").value });
+        $("a2a-out").textContent = JSON.stringify(r.result, null, 2);
+      } catch (e) { $("a2a-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-cisa-audit").addEventListener("click", async () => {
+      $("cisa-out").textContent = "Validating CISA July 29, 2026 SBOM minimum elements...";
+      try {
+        const r = await api("/api/sbom-cisa", { payload: $("cisa-in").value });
+        $("cisa-out").textContent = JSON.stringify(r.result, null, 2);
+      } catch (e) { $("cisa-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-llm26-repo").addEventListener("click", async () => {
+      $("llm26-out").textContent = "Scanning workspace against OWASP LLM Top 10 2026 + MCP + PQC...";
+      try {
+        const r = await api("/api/llm2026-check");
+        $("llm26-out").textContent = JSON.stringify(r.result, null, 2);
+      } catch (e) { $("llm26-out").textContent = "Error: " + e.message; }
+    });
+    $("btn-llm26-paste").addEventListener("click", async () => {
+      $("llm26-out").textContent = "Scanning snippet against OWASP LLM Top 10 2026...";
+      try {
+        const r = await api("/api/llm2026-check", { payload: $("llm26-in").value });
+        $("llm26-out").textContent = JSON.stringify(r.result, null, 2);
+      } catch (e) { $("llm26-out").textContent = "Error: " + e.message; }
     });
     $("btn-stop").addEventListener("click", async () => {
       $("ctrl-out").textContent = "Stopping VM...";
@@ -482,8 +538,10 @@ def ask_builtin_ai(prompt: str) -> dict:
         "messages": [{"role": "user", "content": clean}],
         "mode": "security",
         "system": (
-            "You are Ratan OS VM AI Copilot v2.9 (authorized cybersecurity, Linux/QEMU hardening, "
-            "OWASP Agentic ASI01-ASI10, MCP 2026-07-28, CycloneDX 1.7 CBOM/ML-BOM). "
+            "You are Ratan OS VM AI Copilot v3.0 (authorized cybersecurity, Linux/QEMU hardening, "
+            "A2A v1.0.0, CISA July 2026 SBOM, OWASP LLM Top 10 2026 v1.0, OWASP MCP Top 10, "
+            "OWASP Agentic ASI01-ASI10, MCP 2026-07-28, CycloneDX 1.7 CBOM/ML-BOM, "
+            "NIST PQC FIPS 203/204/205 + draft 206 FN-DSA + HQC). "
             "Reply concisely in Hinglish or English matching the user. Never provide destructive/unauthorized payloads."
         ),
     }).encode("utf-8")
@@ -656,6 +714,13 @@ def make_handler(auth_token: str, novnc_port: int):
                     return self._send_json({"ok": True, "result": json.loads(p.stdout)})
                 except json.JSONDecodeError:
                     return self._send_json({"error": (p.stdout + p.stderr).strip() or "mlbom failed"}, 500)
+            if path == "/api/llm2026-check":
+                repo_root = str(Path(__file__).resolve().parent.parent)
+                p = run_vmctl(["llm2026-check", repo_root, "--json"], timeout=25)
+                try:
+                    return self._send_json({"ok": True, "result": json.loads(p.stdout)})
+                except json.JSONDecodeError:
+                    return self._send_json({"error": (p.stdout + p.stderr).strip() or "llm2026-check failed"}, 500)
             return self._send_json({"error": "Not found"}, 404)
 
         def do_POST(self) -> None:
@@ -756,6 +821,49 @@ def make_handler(auth_token: str, novnc_port: int):
                     res = json.loads(p.stdout)
                 except json.JSONDecodeError:
                     return self._send_json({"error": (p.stdout + p.stderr).strip() or "mcp-audit failed"}, 500)
+                return self._send_json({"ok": p.returncode == 0, "result": res})
+
+            if path in ("/api/a2a-audit", "/api/sbom-cisa"):
+                payload = str(body.get("payload", "")).strip()
+                if not payload:
+                    return self._send_json({"error": "Empty JSON payload"}, 400)
+                try:
+                    json.loads(payload)
+                except json.JSONDecodeError as exc:
+                    return self._send_json({"error": f"Invalid JSON: {exc.msg}"}, 400)
+                cmd = "a2a-audit" if path == "/api/a2a-audit" else "sbom-cisa"
+                tf_path = ""
+                try:
+                    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+                        tf.write(payload)
+                        tf_path = tf.name
+                    p = run_vmctl([cmd, tf_path, "--json"], timeout=15)
+                finally:
+                    if tf_path:
+                        Path(tf_path).unlink(missing_ok=True)
+                try:
+                    res = json.loads(p.stdout)
+                except json.JSONDecodeError:
+                    return self._send_json({"error": (p.stdout + p.stderr).strip() or f"{cmd} failed"}, 500)
+                return self._send_json({"ok": p.returncode == 0, "result": res}, 200 if p.returncode == 0 else 400)
+
+            if path == "/api/llm2026-check":
+                payload = str(body.get("payload", "")).strip()
+                if not payload:
+                    return self._send_json({"error": "Empty code/config snippet"}, 400)
+                tf_path = ""
+                try:
+                    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
+                        tf.write(payload)
+                        tf_path = tf.name
+                    p = run_vmctl(["llm2026-check", tf_path, "--json"], timeout=15)
+                finally:
+                    if tf_path:
+                        Path(tf_path).unlink(missing_ok=True)
+                try:
+                    res = json.loads(p.stdout)
+                except json.JSONDecodeError:
+                    return self._send_json({"error": (p.stdout + p.stderr).strip() or "llm2026-check failed"}, 500)
                 return self._send_json({"ok": p.returncode == 0, "result": res})
 
             if path == "/api/ai-ask":

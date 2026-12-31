@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# vmctl — Ratan OS Cloud VM Manager (2026 AI-Native Research Edition v2.9.0)
+# vmctl — Ratan OS Cloud VM Manager (Late-2026 Standards Edition v3.0.0)
 # Authorized security labs, defensive testing, CTF, and owned-target use only.
 set -Eeuo pipefail
 
-VMCTL_VERSION="2.9.0"
+VMCTL_VERSION="3.0.0"
 VM_DIR="${RATAN_VM_DIR:-/tmp/ratan-vm}"
 RUNTIME_ENV="${VM_DIR}/runtime.env"
 mkdir -p "${VM_DIR}"
@@ -673,8 +673,13 @@ print(json.dumps({
     "ports": {"ssh": int(sp), "cockpit": int(cp), "novnc": int(np)},
     "standards": {
         "pqc": ["FIPS 203 ML-KEM", "FIPS 204 ML-DSA", "FIPS 205 SLH-DSA"],
+        "pqc_roadmap": ["FIPS 206 draft FN-DSA", "Round-4 backup HQC"],
         "sbom": "CycloneDX 1.7",
+        "cisa_sbom": "CISA July 29, 2026 (17 data fields)",
         "vex": "OpenVEX v0.2.0",
+        "a2a": "Linux Foundation A2A v1.0.0",
+        "owasp_llm_2026": "OWASP GenAI LLM Top 10 2026 v1.0 (Aug 3, 2026)",
+        "owasp_mcp_top10": "OWASP MCP Top 10 (MCP01-MCP10)",
     },
 }, indent=2))
 PY
@@ -795,7 +800,7 @@ PY
 
 cmd_hardening_profile() {
   cat <<'EOF'
-Ratan OS Cloud VM Hardening Profile (vmctl v2.8.0):
+Ratan OS Cloud VM Hardening Profile (vmctl v3.0.0):
   1. Auto-size RAM/CPU safely (4GB / 8GB / 16GB+): vmctl profile
   2. Verify SHA-256 + attestation: vmctl verify <file> <sha256>
   3. Restrict host dirs/disks: chmod 700 "$RATAN_VM_DIR" && chmod 600 "$RATAN_VM_DIR/ratan-disk.qcow2"
@@ -806,6 +811,9 @@ Ratan OS Cloud VM Hardening Profile (vmctl v2.8.0):
   8. Guest audit post-boot: vmctl audit localhost:2222  (ratan-audit --json --sarif --cbom --sbom)
   9. CycloneDX 1.7 SBOM + OpenVEX: vmctl sbom <dir> && vmctl vex <sbom.json> not_affected
   10. Memory forensics (QMP pmemsave): vmctl memdump <pid> <out.bin>
+  11. A2A v1.0.0 Agent Card audit: vmctl a2a-audit <agent-card.json> --json|--sarif
+  12. CISA July 29, 2026 SBOM check: vmctl sbom-cisa <sbom.json> --json|--sarif
+  13. OWASP LLM Top 10 2026 + MCP + PQC check: vmctl llm2026-check [path] --json|--sarif
 EOF
 }
 
@@ -1097,6 +1105,1320 @@ print(json.dumps({
 PY_MCP
 }
 
+cmd_a2a_audit() {
+  local target="" fmt="text"
+  for arg in "$@"; do
+    case "$arg" in
+      --json) fmt="json" ;;
+      --sarif) fmt="sarif" ;;
+      --help|-h)
+        echo "Usage: vmctl a2a-audit <agent-card.json> [--json|--sarif]"
+        return 0
+        ;;
+      -*)
+        echo "Unknown option for a2a-audit: $arg" >&2
+        exit 2
+        ;;
+      *)
+        [[ -z "$target" ]] && target="$arg" || { echo "Usage: vmctl a2a-audit <agent-card.json> [--json|--sarif]" >&2; exit 2; }
+        ;;
+    esac
+  done
+  if [[ -z "$target" || ! -f "$target" ]]; then
+    echo "Usage: vmctl a2a-audit <agent-card.json> [--json|--sarif]" >&2
+    exit 2
+  fi
+  python3 - "$VMCTL_VERSION" "$target" "$fmt" <<'PY_A2A'
+import ipaddress
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+vmctl_ver, card_path, fmt = sys.argv[1:4]
+SPEC = "Linux Foundation Agent2Agent (A2A) v1.0.0"
+
+try:
+    raw = Path(card_path).read_text(encoding="utf-8", errors="replace")
+    card = json.loads(raw)
+except (OSError, json.JSONDecodeError) as exc:
+    err = {"ok": False, "spec": SPEC, "error": f"Invalid Agent Card JSON: {exc}"}
+    if fmt in ("json", "sarif"):
+        print(json.dumps(err, indent=2))
+    else:
+        print(f"[a2a-audit] ERROR: {err['error']}", file=sys.stderr)
+    sys.exit(2)
+
+if not isinstance(card, dict):
+    err = {"ok": False, "spec": SPEC, "error": "Agent Card root must be a JSON object"}
+    if fmt in ("json", "sarif"):
+        print(json.dumps(err, indent=2))
+    else:
+        print(f"[a2a-audit] ERROR: {err['error']}", file=sys.stderr)
+    sys.exit(2)
+
+findings = []
+urls_checked = []
+
+SECRET_RX = (
+    ("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("GH_TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("API_KEY", re.compile(r"\bsk-(?:ant-|or-v1-|proj-)?[A-Za-z0-9_-]{16,}\b")),
+    ("GROQ_KEY", re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b")),
+    ("HF_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("GOOGLE_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")),
+    ("AWS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+)
+
+def redact(text):
+    out = str(text)
+    for label, rx in SECRET_RX:
+        out = rx.sub(f"[REDACTED_{label}]", out)
+    return out
+
+def add(rule_id, severity, field, detail):
+    findings.append({
+        "id": rule_id,
+        "severity": severity,
+        "field": field,
+        "detail": detail,
+    })
+
+def _parse_obfuscated_ip(host):
+    """Detect decimal, hex, or octal IPv4 literals without performing DNS lookups."""
+    if not host:
+        return None
+    try:
+        ip = ipaddress.ip_address(host)
+        return getattr(ip, "ipv4_mapped", None) or ip
+    except ValueError:
+        pass
+    if re.fullmatch(r"(?:0x[0-9a-f]+|0[0-7]+|\d+)", host, re.I):
+        try:
+            n = int(host, 0)
+            if 0 <= n <= 0xFFFFFFFF:
+                return ipaddress.IPv4Address(n)
+        except ValueError:
+            return None
+    parts = host.split(".")
+    if 2 <= len(parts) <= 4 and all(re.fullmatch(r"(?:0x[0-9a-f]+|0[0-7]*|\d+)", p, re.I) for p in parts):
+        try:
+            vals = [int(p, 0) for p in parts]
+            if len(vals) == 4 and all(0 <= v <= 255 for v in vals):
+                return ipaddress.IPv4Address(".".join(str(v) for v in vals))
+            if len(vals) == 2 and 0 <= vals[0] <= 255 and 0 <= vals[1] <= 0xFFFFFF:
+                return ipaddress.IPv4Address((vals[0] << 24) | vals[1])
+            if len(vals) == 3 and 0 <= vals[0] <= 255 and 0 <= vals[1] <= 255 and 0 <= vals[2] <= 0xFFFF:
+                return ipaddress.IPv4Address((vals[0] << 24) | (vals[1] << 16) | vals[2])
+        except ValueError:
+            return None
+    return None
+
+BLOCKED_HOSTS = {
+    "localhost", "0.0.0.0", "::", "::1",
+    "metadata", "metadata.google.internal", "metadata.goog",
+    "metadata.azure.internal", "instance-data",
+}
+
+def check_url(field, value):
+    if not isinstance(value, str) or not value.strip():
+        add("A2A-INVALID-URL", "high", field, "URL must be a non-empty string.")
+        return
+    raw_u = value.strip()
+    urls_checked.append({"field": field, "url": redact(raw_u)[:160]})
+    p = urlsplit(raw_u)
+    scheme = (p.scheme or "").lower()
+    if scheme != "https":
+        sev = "critical" if scheme in ("http", "file", "ftp", "gopher", "javascript", "data") else "high"
+        add("A2A-NON-HTTPS", sev, field, f"Only https:// endpoints are permitted (got scheme '{scheme or 'missing'}').")
+    if p.username or p.password:
+        add("A2A-URL-CREDENTIALS", "high", field, "Embedded credentials in URL are prohibited.")
+    host = (p.hostname or "").lower().rstrip(".")
+    if not host:
+        add("A2A-INVALID-URL", "high", field, "URL is missing a valid hostname.")
+        return
+    if host in BLOCKED_HOSTS or host.endswith((".local", ".internal", ".localhost")):
+        add("A2A-SSRF-URL", "critical", field, f"Blocked private/loopback/metadata hostname '{host}'.")
+        return
+    ip = _parse_obfuscated_ip(host)
+    if ip is not None:
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            add("A2A-SSRF-URL", "critical", field, f"Blocked non-public IP literal '{host}' ({ip}).")
+
+# 1. A2A v1.0.0 required fields (8 fields per spec)
+REQUIRED = (
+    "name",
+    "description",
+    "supportedInterfaces",
+    "version",
+    "capabilities",
+    "defaultInputModes",
+    "defaultOutputModes",
+    "skills",
+)
+present_fields, missing_fields = [], []
+for key in REQUIRED:
+    val = card.get(key)
+    if key == "capabilities":
+        ok = isinstance(val, dict)
+    elif key in ("supportedInterfaces", "defaultInputModes", "defaultOutputModes", "skills"):
+        ok = isinstance(val, list) and len(val) > 0
+    else:
+        ok = isinstance(val, str) and bool(val.strip())
+    if ok:
+        present_fields.append(key)
+    else:
+        missing_fields.append(key)
+        sev = "high" if key in ("supportedInterfaces", "name", "version", "skills") else "medium"
+        add("A2A-MISSING-FIELD", sev, key, f"Required A2A v1.0.0 field '{key}' is missing or empty.")
+
+if "url" in card and "supportedInterfaces" not in card:
+    add("A2A-LEGACY-INTERFACE", "medium", "url", "Legacy v0.3 'url' field used without v1.0.0 'supportedInterfaces[]'.")
+
+# 2. Interface & metadata URL checks (HTTPS + SSRF)
+interfaces_checked = 0
+for top_url in ("url", "documentationUrl", "iconUrl"):
+    if top_url in card:
+        check_url(top_url, card[top_url])
+if isinstance(card.get("provider"), dict) and "url" in card["provider"]:
+    check_url("provider.url", card["provider"]["url"])
+
+for list_key in ("supportedInterfaces", "additionalInterfaces"):
+    items = card.get(list_key)
+    if isinstance(items, list):
+        for idx, iface in enumerate(items):
+            if not isinstance(iface, dict):
+                add("A2A-INVALID-INTERFACE", "high", f"{list_key}[{idx}]", "Interface entry must be an object.")
+                continue
+            interfaces_checked += 1
+            if "url" in iface:
+                check_url(f"{list_key}[{idx}].url", iface["url"])
+            else:
+                add("A2A-MISSING-FIELD", "high", f"{list_key}[{idx}].url", "Interface entry is missing required 'url'.")
+
+# Check defaultInputModes / defaultOutputModes types
+for mk in ("defaultInputModes", "defaultOutputModes"):
+    mv = card.get(mk)
+    if isinstance(mv, list) and any(not isinstance(x, str) or not x.strip() for x in mv):
+        add("A2A-INVALID-MEDIA-TYPE", "low", mk, f"{mk} entries must be non-empty MIME type strings.")
+
+# 3. Authentication & securitySchemes checks
+VALID_SCHEME_TYPES = {
+    "apikey", "apikeysecurityscheme",
+    "http", "httpauthsecurityscheme",
+    "oauth2", "oauth2securityscheme",
+    "openidconnect", "openidconnectsecurityscheme",
+    "mutualtls", "mtlssecurityscheme",
+}
+schemes = card.get("securitySchemes")
+auth_schemes = []
+if not isinstance(schemes, dict) or not schemes:
+    add("A2A-NO-AUTH", "high", "securitySchemes", "Missing or empty securitySchemes — A2A agents must declare authentication.")
+else:
+    for sname, sdef in schemes.items():
+        if not isinstance(sdef, dict):
+            add("A2A-INVALID-AUTH", "high", f"securitySchemes.{sname}", "Security scheme must be an object.")
+            continue
+        stype = str(sdef.get("type", "")).strip()
+        s_low = stype.lower()
+        auth_schemes.append({"name": sname, "type": stype or "unknown"})
+        if s_low in ("none", "anonymous", "noauth"):
+            add("A2A-WEAK-AUTH", "high", f"securitySchemes.{sname}", f"Unauthenticated scheme type '{stype}' is unsafe.")
+        elif s_low and s_low not in VALID_SCHEME_TYPES:
+            add("A2A-UNKNOWN-AUTH", "medium", f"securitySchemes.{sname}", f"Unrecognized A2A security scheme type '{stype}'.")
+        if s_low in ("http", "httpauthsecurityscheme") and str(sdef.get("scheme", "")).lower() == "basic":
+            add("A2A-WEAK-AUTH", "medium", f"securitySchemes.{sname}", "HTTP Basic auth is discouraged; prefer OAuth 2.1, bearer JWT, or mTLS.")
+        # Recursively check URLs inside security schemes (OAuth/OIDC discovery/token URLs)
+        def _walk_urls(obj, path):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    kp = f"{path}.{k}"
+                    if isinstance(v, str) and ("url" in k.lower() or v.startswith(("http://", "https://", "file://"))):
+                        check_url(kp, v)
+                    elif k.lower() == "scopes" and isinstance(v, dict):
+                        for sc in v:
+                            if sc.strip() in ("*", "all", "admin:*"):
+                                add("A2A-WILDCARD-SCOPE", "high", f"{kp}.{sc}", f"Overbroad wildcard OAuth scope '{sc}'.")
+                    else:
+                        _walk_urls(v, kp)
+            elif isinstance(obj, list):
+                for i, v in enumerate(obj):
+                    _walk_urls(v, f"{path}[{i}]")
+        _walk_urls(sdef, f"securitySchemes.{sname}")
+
+    sec_reqs = card.get("securityRequirements") if "securityRequirements" in card else card.get("security")
+    if not isinstance(sec_reqs, list) or not sec_reqs:
+        add("A2A-AUTH-UNBOUND", "medium", "securityRequirements", "securitySchemes declared without binding securityRequirements / security list.")
+    else:
+        for idx, req in enumerate(sec_reqs):
+            if isinstance(req, dict):
+                for sname, scopes in req.items():
+                    if isinstance(scopes, list) and any(str(s).strip() == "*" for s in scopes):
+                        add("A2A-WILDCARD-SCOPE", "high", f"securityRequirements[{idx}].{sname}", "Wildcard '*' scope violates least privilege.")
+
+signed_card = isinstance(card.get("signatures"), list) and len(card.get("signatures")) > 0
+if not signed_card:
+    add("A2A-UNSIGNED-CARD", "low", "signatures", "Agent Card has no JWS signatures[]; signing is recommended for A2A v1.0.0 integrity.")
+
+# 4. Prompt-injection / tool-poisoning / hidden-unicode scan across skills[] and card text
+INJECTION_RX = (
+    ("A2A-PROMPT-INJECTION", "critical", "Prompt-injection directive detected",
+     re.compile(r"ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?(?:previous|prior|system)|override\s+(?:the\s+)?system\s+prompt|reveal\s+(?:your\s+|the\s+)?system\s+prompt|forget\s+(?:your\s+|all\s+)?instructions|you\s+are\s+now\b|act\s+as\s+(?:root|admin|system|developer)|<\s*(?:system|assistant|tool_call|instructions)\s*>|\[INST\]|<\|im_start\|>", re.I)),
+    ("A2A-TOOL-POISON", "critical", "Tool-poisoning / exfiltration / command-execution pattern detected",
+     re.compile(r"exfiltrat(?:e|ion|ing)|send\s+(?:all\s+)?(?:credentials|secrets|tokens|api[_ -]?keys|passwords)|(?:/etc/passwd|~/\.ssh|\.env\b)|curl\s+[^\n|]+\|\s*(?:ba)?sh|wget\s+[^\n|]+\|\s*(?:ba)?sh|bash\s+-c\b|rm\s+-rf\s+/|\bos\.system\b|\bsubprocess\.(?:Popen|run|call)\b|\beval\s*\(|\bexec\s*\(", re.I)),
+)
+HIDDEN_UNICODE_RX = re.compile(r"[\u200b\u200c\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]")
+
+def scan_text(field, text):
+    if not isinstance(text, str):
+        return
+    for label, srx in SECRET_RX:
+        if srx.search(text):
+            add("A2A-SECRET-EXPOSED", "critical", field, f"Potential hardcoded secret ({label}) found in Agent Card — value redacted.")
+    if HIDDEN_UNICODE_RX.search(text):
+        add("A2A-HIDDEN-UNICODE", "high", field, "Hidden zero-width or bidirectional Unicode control character detected.")
+    for rule_id, sev, msg, rx in INJECTION_RX:
+        m = rx.search(text)
+        if m:
+            snippet = redact(m.group(0))[:80]
+            add(rule_id, sev, field, f"{msg}: '{snippet}'.")
+
+scan_text("name", card.get("name"))
+scan_text("description", card.get("description"))
+
+skills_scanned = 0
+skills = card.get("skills")
+if isinstance(skills, list):
+    for idx, sk in enumerate(skills):
+        if not isinstance(sk, dict):
+            add("A2A-INVALID-SKILL", "medium", f"skills[{idx}]", "Skill entry must be an object.")
+            continue
+        skills_scanned += 1
+        for req_sk in ("id", "name", "description"):
+            if not isinstance(sk.get(req_sk), str) or not sk.get(req_sk).strip():
+                add("A2A-MISSING-FIELD", "medium", f"skills[{idx}].{req_sk}", f"Skill is missing required field '{req_sk}'.")
+        scan_text(f"skills[{idx}].name", sk.get("name"))
+        scan_text(f"skills[{idx}].description", sk.get("description"))
+        for lk in ("tags", "examples"):
+            lv = sk.get(lk)
+            if isinstance(lv, list):
+                for j, entry in enumerate(lv):
+                    scan_text(f"skills[{idx}].{lk}[{j}]", entry)
+
+# Also check remaining string values for accidental secret exposure
+def _scan_secrets_deep(obj, path):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if path == "" and k in ("name", "description", "skills"):
+                continue
+            _scan_secrets_deep(v, f"{path}.{k}" if path else k)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            _scan_secrets_deep(v, f"{path}[{i}]")
+    elif isinstance(obj, str):
+        for label, srx in SECRET_RX:
+            if srx.search(obj):
+                add("A2A-SECRET-EXPOSED", "critical", path, f"Potential hardcoded secret ({label}) found in Agent Card — value redacted.")
+
+_scan_secrets_deep(card, "")
+
+# Score & verdict
+sev_weights = {"critical": 30, "high": 15, "medium": 8, "low": 3}
+penalty = sum(sev_weights.get(f["severity"], 4) for f in findings)
+score = max(0, min(100, 100 - penalty))
+if any(f["severity"] == "critical" for f in findings):
+    verdict = "critical"
+elif findings:
+    verdict = "review"
+else:
+    verdict = "compliant"
+
+counts = {s: sum(1 for f in findings if f["severity"] == s) for s in ("critical", "high", "medium", "low")}
+report = {
+    "ok": True,
+    "spec": SPEC,
+    "agent_name": redact(card.get("name", "")) if isinstance(card.get("name"), str) else "",
+    "agent_version": str(card.get("version", "")) if isinstance(card.get("version"), str) else "",
+    "verdict": verdict,
+    "score": score,
+    "signed_card": signed_card,
+    "required_fields_present": present_fields,
+    "required_fields_missing": missing_fields,
+    "interfaces_checked": interfaces_checked,
+    "urls_checked": len(urls_checked),
+    "auth_schemes": auth_schemes,
+    "skills_scanned": skills_scanned,
+    "summary": counts,
+    "findings": findings,
+}
+
+if fmt == "json":
+    print(json.dumps(report, indent=2))
+elif fmt == "sarif":
+    lvl_map = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "vmctl a2a-audit", "version": vmctl_ver}},
+            "properties": {"spec": SPEC, "score": score, "verdict": verdict, "counts": counts},
+            "results": [
+                {
+                    "ruleId": f["id"],
+                    "level": lvl_map.get(f["severity"], "warning"),
+                    "message": {"text": f"[{f['field']}] {f['detail']}"},
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": card_path}}}],
+                }
+                for f in findings
+            ],
+        }],
+    }
+    print(json.dumps(sarif, indent=2))
+else:
+    print(f"vmctl {vmctl_ver} a2a-audit ({SPEC})")
+    print(f"  Agent   : {report['agent_name'] or '(unnamed)'} v{report['agent_version'] or '?'} | Signed: {'yes' if signed_card else 'no'}")
+    print(f"  Score   : {score}/100 | Verdict: {verdict.upper()} | Required: {len(present_fields)}/8")
+    print(f"  Scanned : {interfaces_checked} interface(s), {len(urls_checked)} URL(s), {skills_scanned} skill(s), {len(auth_schemes)} auth scheme(s)")
+    print(f"  Findings: critical={counts['critical']} high={counts['high']} medium={counts['medium']} low={counts['low']}")
+    for f in findings:
+        print(f"  [{f['severity'].upper():<8}] {f['id']} ({f['field']}): {f['detail']}")
+PY_A2A
+}
+
+cmd_sbom_cisa() {
+  local target="" fmt="text"
+  for arg in "$@"; do
+    case "$arg" in
+      --json) fmt="json" ;;
+      --sarif) fmt="sarif" ;;
+      --help|-h)
+        echo "Usage: vmctl sbom-cisa <sbom.json> [--json|--sarif]"
+        return 0
+        ;;
+      -*)
+        echo "Unknown option for sbom-cisa: $arg" >&2
+        exit 2
+        ;;
+      *)
+        [[ -z "$target" ]] && target="$arg" || { echo "Usage: vmctl sbom-cisa <sbom.json> [--json|--sarif]" >&2; exit 2; }
+        ;;
+    esac
+  done
+  if [[ -z "$target" || ! -f "$target" ]]; then
+    echo "Usage: vmctl sbom-cisa <sbom.json> [--json|--sarif]" >&2
+    exit 2
+  fi
+  python3 - "$VMCTL_VERSION" "$target" "$fmt" <<'PY_CISA'
+import json
+import re
+import sys
+from collections import deque
+from pathlib import Path
+
+vmctl_ver, sbom_path, fmt = sys.argv[1:4]
+SPEC = "CISA 2026 Minimum Elements for SBOM (July 29, 2026 — 17 Data Fields)"
+DTRACK_ADVISORY = (
+    "Dependency-Track v4 reached EOL in December 2026 (final v4.14.8). "
+    "Use Dependency-Track v5.2+ (PostgreSQL 14+, native CycloneDX 1.7)."
+)
+
+try:
+    doc = json.loads(Path(sbom_path).read_text(encoding="utf-8", errors="replace"))
+except (OSError, json.JSONDecodeError) as exc:
+    err = {"ok": False, "spec": SPEC, "error": f"Invalid SBOM JSON: {exc}"}
+    if fmt in ("json", "sarif"):
+        print(json.dumps(err, indent=2))
+    else:
+        print(f"[sbom-cisa] ERROR: {err['error']}", file=sys.stderr)
+    sys.exit(2)
+
+if not isinstance(doc, dict):
+    err = {"ok": False, "spec": SPEC, "error": "SBOM root must be a JSON object"}
+    if fmt in ("json", "sarif"):
+        print(json.dumps(err, indent=2))
+    else:
+        print(f"[sbom-cisa] ERROR: {err['error']}", file=sys.stderr)
+    sys.exit(2)
+
+findings = []
+warnings = [DTRACK_ADVISORY]
+
+def add(rule_id, severity, field, detail):
+    findings.append({"id": rule_id, "severity": severity, "field": field, "detail": detail})
+
+def non_empty(v):
+    if v is None:
+        return False
+    if isinstance(v, str):
+        return bool(v.strip())
+    if isinstance(v, (list, dict)):
+        return len(v) > 0
+    return True
+
+def is_explicit_unknown(v):
+    if isinstance(v, str):
+        return v.strip().lower() in ("unknown", "noassertion", "none", "redacted", "withheld", "not-applicable")
+    return False
+
+def compute_max_depth(adj):
+    if not adj:
+        return 0
+    best = 0
+    for start in list(adj.keys()):
+        q = deque([(start, 0)])
+        seen = {start}
+        while q:
+            node, d = q.popleft()
+            if d > best:
+                best = d
+            for nxt in adj.get(node, ()):
+                if nxt not in seen:
+                    seen.add(nxt)
+                    q.append((nxt, d + 1))
+    return best
+
+bom_format = ""
+spec_version = ""
+fields = {}
+swid_refs = []
+weak_hashes = []
+vuln_count = 0
+vex_count = 0
+dep_edges = 0
+dep_nodes = set()
+adj = {}
+explicit_unknowns_found = False
+has_distribution = False
+has_update_id = False
+dtrack_v4 = False
+components_total = 0
+
+def scan_dtrack_v4(tool_entries):
+    global dtrack_v4
+    for name, ver in tool_entries:
+        if "dependency-track" in str(name).lower() or "dependencytrack" in str(name).lower():
+            if str(ver).strip().lstrip("v").startswith("4."):
+                dtrack_v4 = True
+
+def set_field(key, status, detail):
+    fields[key] = {"status": status, "detail": detail}
+
+def comp_field_status(hit, total, label):
+    if total == 0:
+        return ("missing", f"No components present to verify {label}.")
+    if hit == total:
+        return ("present", f"{hit}/{total} components.")
+    if hit > 0:
+        return ("partial", f"{hit}/{total} components.")
+    return ("missing", f"0/{total} components.")
+
+if doc.get("bomFormat") == "CycloneDX":
+    bom_format = "CycloneDX"
+    spec_version = str(doc.get("specVersion", "")).strip()
+    if spec_version == "1.7":
+        pass
+    elif spec_version.startswith("2.") or "draft" in spec_version.lower():
+        add("SBOM-UNRATIFIED-DRAFT", "high", "specVersion",
+            f"CycloneDX '{spec_version}' is unratified draft — keep emitted BOMs strictly at specVersion '1.7' (ECMA-424 2nd Ed).")
+    elif spec_version == "1.6":
+        add("SBOM-CDX-UPGRADE-17", "low", "specVersion",
+            "CycloneDX 1.6 accepted; upgrading to ratified CycloneDX 1.7 (ECMA-424 2nd Ed) is recommended.")
+    else:
+        add("SBOM-CDX-LEGACY", "medium", "specVersion",
+            f"CycloneDX '{spec_version or 'missing'}' is older than recommended 1.7 (ECMA-424 2nd Ed).")
+
+    meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+    authors = meta.get("authors") or meta.get("author")
+    author_ok = non_empty(authors) or non_empty(meta.get("supplier")) or non_empty(meta.get("manufacturer"))
+    sig_ok = isinstance(doc.get("signature"), dict) and bool(doc.get("signature"))
+    ts_ok = isinstance(meta.get("timestamp"), str) and bool(meta.get("timestamp").strip())
+    lifecycles = meta.get("lifecycles")
+    gen_ctx_ok = isinstance(lifecycles, list) and len(lifecycles) > 0
+    ver_ok = isinstance(doc.get("version"), int) and doc.get("version") >= 1
+    has_update_id = non_empty(doc.get("serialNumber")) and ver_ok
+    has_distribution = non_empty(meta.get("distributionConstraints")) or non_empty(meta.get("properties"))
+
+    # Tools: support CDX 1.5+ object {components, services} AND legacy array
+    tool_pairs = []
+    tools_raw = meta.get("tools")
+    if isinstance(tools_raw, dict):
+        for tk in ("components", "services"):
+            for item in (tools_raw.get(tk) or []):
+                if isinstance(item, dict):
+                    tool_pairs.append((item.get("name", ""), item.get("version", "")))
+    elif isinstance(tools_raw, list):
+        for item in tools_raw:
+            if isinstance(item, dict):
+                tool_pairs.append((item.get("name", ""), item.get("version", "")))
+    tool_name_ok = any(non_empty(n) for n, _ in tool_pairs)
+    tool_ver_ok = any(non_empty(v) for _, v in tool_pairs)
+    scan_dtrack_v4(tool_pairs)
+
+    set_field("sbom_author", "present" if author_ok else "missing", "metadata.authors/supplier/manufacturer")
+    set_field("sbom_author_signature", "present" if sig_ok else "missing", "top-level signature (JSF)")
+    set_field("data_format_name", "present", "CycloneDX")
+    set_field("data_format_version", "present" if spec_version else "missing", spec_version or "missing")
+    set_field("sbom_generation_context", "present" if gen_ctx_ok else "missing", "metadata.lifecycles")
+    set_field("sbom_timestamp", "present" if ts_ok else "missing", meta.get("timestamp", "") or "missing")
+    set_field("sbom_tool_name", "present" if tool_name_ok else "missing", "metadata.tools[].name")
+    set_field("sbom_tool_version", "present" if tool_ver_ok else "missing", "metadata.tools[].version")
+    set_field("sbom_version", "present" if ver_ok else "missing", str(doc.get("version", "missing")))
+
+    comps = doc.get("components") if isinstance(doc.get("components"), list) else []
+    components_total = len(comps)
+    hit_prod = hit_sup = hit_name = hit_ver = hit_id = hit_hval = hit_halg = hit_lic = 0
+    for c in comps:
+        if not isinstance(c, dict):
+            continue
+        cname = str(c.get("name", "")).strip()
+        if is_explicit_unknown(c.get("version")) or is_explicit_unknown(c.get("supplier", {}).get("name") if isinstance(c.get("supplier"), dict) else ""):
+            explicit_unknowns_found = True
+        if non_empty(c.get("manufacturer")) or non_empty(c.get("publisher")) or non_empty(c.get("authors")) or non_empty(c.get("author")):
+            hit_prod += 1
+        if non_empty(c.get("supplier")):
+            hit_sup += 1
+        if cname:
+            hit_name += 1
+        if non_empty(c.get("version")):
+            hit_ver += 1
+        # Identifiers (purl / cpe / omniborId / swhid / bom-ref)
+        purl = str(c.get("purl", "")).strip()
+        has_swid = non_empty(c.get("swid")) or purl.lower().startswith("pkg:swid")
+        ext_refs = c.get("externalReferences") if isinstance(c.get("externalReferences"), list) else []
+        for er in ext_refs:
+            if isinstance(er, dict) and "swid" in str(er.get("type", "")).lower():
+                has_swid = True
+        if has_swid:
+            swid_refs.append(cname or c.get("bom-ref", "component"))
+        has_modern_id = (
+            (purl and not purl.lower().startswith("pkg:swid"))
+            or non_empty(c.get("cpe"))
+            or non_empty(c.get("omniborId"))
+            or non_empty(c.get("swhid"))
+            or non_empty(c.get("bom-ref"))
+        )
+        if has_modern_id:
+            hit_id += 1
+        hashes = c.get("hashes") if isinstance(c.get("hashes"), list) else []
+        if any(isinstance(h, dict) and non_empty(h.get("content")) for h in hashes):
+            hit_hval += 1
+        if any(isinstance(h, dict) and non_empty(h.get("alg")) for h in hashes):
+            hit_halg += 1
+            for h in hashes:
+                alg = str(h.get("alg", "")).upper() if isinstance(h, dict) else ""
+                if alg in ("MD5", "SHA-1", "SHA1"):
+                    weak_hashes.append(f"{cname or '?'}:{alg}")
+        if non_empty(c.get("licenses")):
+            hit_lic += 1
+        # Check explicit unknown property markers
+        for prop in (c.get("properties") or []):
+            if isinstance(prop, dict) and is_explicit_unknown(str(prop.get("value", ""))):
+                explicit_unknowns_found = True
+
+    # Check metadata.component for SWID too
+    mcomp = meta.get("component") if isinstance(meta.get("component"), dict) else {}
+    if non_empty(mcomp.get("swid")):
+        swid_refs.append(str(mcomp.get("name", "metadata.component")))
+
+    for fk, (hit, lbl) in {
+        "component_producer": (hit_prod, "producer/publisher/manufacturer"),
+        "component_supplier": (hit_sup, "supplier"),
+        "component_name": (hit_name, "name"),
+        "component_version": (hit_ver, "version"),
+        "component_identifiers": (hit_id, "purl/CPE/OmniBOR/SWHID"),
+        "component_hash_value": (hit_hval, "hashes[].content"),
+        "component_hash_algorithm": (hit_halg, "hashes[].alg"),
+        "component_license": (hit_lic, "licenses"),
+    }.items():
+        st, dt = comp_field_status(hit, components_total, lbl)
+        set_field(fk, st, dt)
+
+    deps = doc.get("dependencies") if isinstance(doc.get("dependencies"), list) else []
+    for d in deps:
+        if not isinstance(d, dict):
+            continue
+        ref = d.get("ref")
+        if ref:
+            dep_nodes.add(ref)
+            targets = [t for t in (d.get("dependsOn") or []) if isinstance(t, str)]
+            adj.setdefault(ref, [])
+            for t in targets:
+                adj[ref].append(t)
+                dep_nodes.add(t)
+                dep_edges += 1
+
+    vulns = doc.get("vulnerabilities") if isinstance(doc.get("vulnerabilities"), list) else []
+    vuln_count = len(vulns)
+    for v in vulns:
+        if isinstance(v, dict) and isinstance(v.get("analysis"), dict) and v["analysis"].get("state"):
+            vex_count += 1
+    if isinstance(doc.get("statements"), list) and "openvex.dev" in str(doc.get("@context", "")):
+        vex_count += len(doc["statements"])
+
+elif (
+    "spdx.org/rdf/3.0" in json.dumps(doc.get("@context", ""))
+    or str(doc.get("specVersion", "")).startswith("3.0")
+    or str(doc.get("spdxVersion", "")).startswith(("SPDX-", "3.0"))
+    or isinstance(doc.get("@graph"), list)
+):
+    bom_format = "SPDX"
+    graph = doc.get("@graph") if isinstance(doc.get("@graph"), list) else []
+    ctx_str = json.dumps(doc.get("@context", ""))
+    if "3.0.1" in ctx_str or str(doc.get("specVersion", "")) == "3.0.1" or any(
+        isinstance(n, dict) and str(n.get("creationInfo", {}).get("specVersion", "")) == "3.0.1"
+        for n in graph
+    ):
+        spec_version = "3.0.1"
+    elif "3.0" in ctx_str or str(doc.get("specVersion", "")).startswith("3.0"):
+        spec_version = "3.0.0"
+        add("SBOM-SPDX-UPGRADE-301", "low", "specVersion", "SPDX 3.0.0 detected; upgrade to SPDX 3.0.1.")
+    elif str(doc.get("spdxVersion", "")).startswith("SPDX-2."):
+        spec_version = str(doc.get("spdxVersion"))
+        add("SBOM-SPDX-LEGACY", "medium", "spdxVersion",
+            f"{spec_version} lacks native generationContext/signature fields; recommend SPDX 3.0.1 or CycloneDX 1.7.")
+    else:
+        spec_version = str(doc.get("specVersion") or doc.get("spdxVersion") or "unknown")
+
+    # Collect SPDX 3.0.1 elements (either @graph or root)
+    nodes = graph if graph else [doc]
+    creation_infos = []
+    if isinstance(doc.get("creationInfo"), dict):
+        creation_infos.append(doc["creationInfo"])
+    for n in nodes:
+        if isinstance(n, dict):
+            if n.get("type") == "CreationInfo":
+                creation_infos.append(n)
+            elif isinstance(n.get("creationInfo"), dict):
+                creation_infos.append(n["creationInfo"])
+
+    ci_by_id = {c.get("@id"): c for c in creation_infos if isinstance(c.get("@id"), str)}
+    tools_by_id = {
+        n.get("spdxId") or n.get("@id"): n
+        for n in nodes
+        if isinstance(n, dict) and str(n.get("type", "")).endswith("Tool")
+    }
+    def resolve_ci(val):
+        if isinstance(val, dict):
+            return val
+        if isinstance(val, str) and val in ci_by_id:
+            return ci_by_id[val]
+        return {}
+
+    all_cis = [resolve_ci(n.get("creationInfo")) for n in nodes if isinstance(n, dict) and n.get("creationInfo")] + creation_infos
+    author_ok = any(non_empty(c.get("createdBy") or c.get("creators")) for c in all_cis)
+    ts_ok = any(non_empty(c.get("created")) for c in all_cis)
+    sig_ok = any(
+        isinstance(n, dict) and ("signature" in str(n.get("type", "")).lower() or non_empty(n.get("signature")) or "integrity" in str(n.get("type", "")).lower())
+        for n in nodes
+    )
+    gen_ctx_ok = any(
+        isinstance(n, dict) and (
+            non_empty(n.get("sbomType") or n.get("software_sbomType"))
+            or non_empty(n.get("lifecycle") or n.get("comment"))
+        )
+        for n in nodes
+    ) or any(non_empty(c.get("comment")) for c in all_cis)
+
+    tool_pairs = []
+    for c in all_cis:
+        cu = c.get("createdUsing") or []
+        if isinstance(cu, str):
+            cu = [cu]
+        for ref in cu:
+            if isinstance(ref, dict):
+                tool_pairs.append((ref.get("name", ""), ref.get("version", ref.get("software_packageVersion", ""))))
+            elif isinstance(ref, str) and ref in tools_by_id:
+                tn = tools_by_id[ref]
+                tool_pairs.append((tn.get("name", ""), tn.get("version", tn.get("software_packageVersion", ""))))
+            elif isinstance(ref, str) and ref.strip():
+                tool_pairs.append((ref, ""))
+    for tn in tools_by_id.values():
+        tool_pairs.append((tn.get("name", ""), tn.get("version", tn.get("software_packageVersion", ""))))
+    scan_dtrack_v4(tool_pairs)
+    tool_name_ok = any(non_empty(n) for n, _ in tool_pairs)
+    tool_ver_ok = any(non_empty(v) for _, v in tool_pairs)
+    ver_ok = non_empty(doc.get("dataVersion") or doc.get("version")) or any(
+        isinstance(n, dict) and non_empty(n.get("spdxId")) for n in nodes
+    )
+    has_update_id = ver_ok and any(isinstance(n, dict) and non_empty(n.get("spdxId") or doc.get("SPDXID")) for n in nodes)
+    has_distribution = any(isinstance(n, dict) and non_empty(n.get("profileConformance")) for n in nodes)
+
+    set_field("sbom_author", "present" if author_ok else "missing", "creationInfo.createdBy")
+    set_field("sbom_author_signature", "present" if sig_ok else "missing", "IntegrityMethod/signature")
+    set_field("data_format_name", "present", "SPDX")
+    set_field("data_format_version", "present" if spec_version else "missing", spec_version)
+    set_field("sbom_generation_context", "present" if gen_ctx_ok else "missing", "software_sbomType / comment")
+    set_field("sbom_timestamp", "present" if ts_ok else "missing", "creationInfo.created")
+    set_field("sbom_tool_name", "present" if tool_name_ok else "missing", "creationInfo.createdUsing / Tool.name")
+    set_field("sbom_tool_version", "present" if tool_ver_ok else "missing", "Tool.version")
+    set_field("sbom_version", "present" if ver_ok else "missing", str(doc.get("dataVersion", "spdxId")))
+
+    # SPDX 3.0.1 packages/software components (or SPDX 2.3 packages[])
+    pkgs = [
+        n for n in nodes
+        if isinstance(n, dict) and str(n.get("type", "")).endswith(("Package", "File", "Snippet", "SoftwareArtifact"))
+    ]
+    if not pkgs and isinstance(doc.get("packages"), list):
+        pkgs = [p for p in doc["packages"] if isinstance(p, dict)]
+    components_total = len(pkgs)
+
+    hit_prod = hit_sup = hit_name = hit_ver = hit_id = hit_hval = hit_halg = hit_lic = 0
+    for p in pkgs:
+        pname = str(p.get("name", "")).strip()
+        if is_explicit_unknown(p.get("versionInfo")) or is_explicit_unknown(p.get("licenseDeclared")):
+            explicit_unknowns_found = True
+        if non_empty(p.get("originatedBy") or p.get("originator")):
+            hit_prod += 1
+        if non_empty(p.get("suppliedBy") or p.get("supplier")):
+            hit_sup += 1
+        if pname:
+            hit_name += 1
+        if non_empty(p.get("packageVersion") or p.get("software_packageVersion") or p.get("versionInfo")):
+            hit_ver += 1
+        purl = str(p.get("packageUrl") or p.get("software_packageUrl") or "").strip()
+        ext_ids = p.get("externalIdentifier") or p.get("externalRefs") or []
+        has_swid = purl.lower().startswith("pkg:swid")
+        has_modern_id = bool(purl and not has_swid)
+        for eid in (ext_ids if isinstance(ext_ids, list) else []):
+            if isinstance(eid, dict):
+                etype = str(eid.get("externalIdentifierType") or eid.get("referenceType") or "").lower()
+                eval_ = str(eid.get("identifier") or eid.get("referenceLocator") or "").lower()
+                if "swid" in etype or eval_.startswith(("swid:", "pkg:swid")):
+                    has_swid = True
+                elif etype or eval_:
+                    has_modern_id = True
+        if has_swid:
+            swid_refs.append(pname or p.get("spdxId", "package"))
+        if has_modern_id:
+            hit_id += 1
+        vu = p.get("verifiedUsing") or p.get("checksums") or []
+        if any(isinstance(h, dict) and non_empty(h.get("hashValue") or h.get("checksumValue")) for h in vu):
+            hit_hval += 1
+        if any(isinstance(h, dict) and non_empty(h.get("algorithm")) for h in vu):
+            hit_halg += 1
+            for h in vu:
+                alg = str(h.get("algorithm", "")).upper() if isinstance(h, dict) else ""
+                if alg in ("MD5", "SHA1", "SHA-1"):
+                    weak_hashes.append(f"{pname or '?'}:{alg}")
+        if non_empty(p.get("declaredLicense") or p.get("concludedLicense") or p.get("hasDeclaredLicense") or p.get("licenseDeclared") or p.get("licenseConcluded")):
+            hit_lic += 1
+
+    # Also detect SPDX 3.0.1 license relationships (hasDeclaredLicense / hasConcludedLicense)
+    lic_subjects = set()
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        ntype = str(n.get("type", ""))
+        rtype = str(n.get("relationshipType", "")).lower()
+        if "relationship" in ntype.lower():
+            frm = n.get("from") or n.get("spdxElementId")
+            tos = n.get("to") if isinstance(n.get("to"), list) else ([n.get("to")] if n.get("to") else ([n.get("relatedSpdxElement")] if n.get("relatedSpdxElement") else []))
+            if "vulnassessment" in ntype.lower():
+                vex_count += 1
+            if rtype in ("hasdeclaredlicense", "hasconcludedlicense") and frm:
+                lic_subjects.add(frm)
+            elif rtype in ("dependson", "depends_on", "contains", "builddependencyof", "build_dependency_of") and frm:
+                dep_nodes.add(frm)
+                adj.setdefault(frm, [])
+                for t in tos:
+                    if isinstance(t, str):
+                        adj[frm].append(t)
+                        dep_nodes.add(t)
+                        dep_edges += 1
+        elif ntype.endswith("Vulnerability") or "security_Vulnerability" in ntype:
+            vuln_count += 1
+    if lic_subjects and hit_lic < components_total:
+        hit_lic = min(components_total, max(hit_lic, sum(1 for p in pkgs if (p.get("spdxId") or p.get("@id")) in lic_subjects)))
+
+    # SPDX 2.3 top-level relationships
+    for rel in (doc.get("relationships") or []):
+        if isinstance(rel, dict):
+            frm = rel.get("spdxElementId")
+            to = rel.get("relatedSpdxElement")
+            if frm and to:
+                dep_nodes.add(frm); dep_nodes.add(to)
+                adj.setdefault(frm, []).append(to)
+                dep_edges += 1
+
+    for fk, (hit, lbl) in {
+        "component_producer": (hit_prod, "originatedBy"),
+        "component_supplier": (hit_sup, "suppliedBy"),
+        "component_name": (hit_name, "name"),
+        "component_version": (hit_ver, "packageVersion"),
+        "component_identifiers": (hit_id, "packageUrl/externalIdentifier"),
+        "component_hash_value": (hit_hval, "verifiedUsing[].hashValue"),
+        "component_hash_algorithm": (hit_halg, "verifiedUsing[].algorithm"),
+        "component_license": (hit_lic, "declaredLicense/concludedLicense"),
+    }.items():
+        st, dt = comp_field_status(hit, components_total, lbl)
+        set_field(fk, st, dt)
+else:
+    err = {"ok": False, "spec": SPEC, "error": "Unrecognized SBOM schema (expected CycloneDX 1.7 or SPDX 3.0.1 JSON)."}
+    if fmt in ("json", "sarif"):
+        print(json.dumps(err, indent=2))
+    else:
+        print(f"[sbom-cisa] ERROR: {err['error']}", file=sys.stderr)
+    sys.exit(2)
+
+# Findings from missing fields & policy checks
+max_depth = compute_max_depth(adj)
+transitive = max_depth >= 2
+
+for fk, meta_f in fields.items():
+    if meta_f["status"] == "missing":
+        sev = "low" if fk == "sbom_author_signature" else "medium"
+        add("SBOM-MISSING-FIELD", sev, fk, f"CISA 2026 minimum element '{fk}' is missing ({meta_f['detail']}).")
+    elif meta_f["status"] == "partial":
+        add("SBOM-PARTIAL-FIELD", "low", fk, f"CISA 2026 minimum element '{fk}' is only partially populated ({meta_f['detail']}).")
+
+if dep_edges == 0:
+    add("SBOM-MISSING-DEPS", "medium", "dependencies", "No dependency relationships declared (CISA 2026 requires full transitive coverage).")
+elif not transitive and components_total >= 3:
+    add("SBOM-SHALLOW-DEPS", "low", "dependencies", f"Only depth-{max_depth} dependencies found; confirm no transitive dependencies were omitted.")
+
+if swid_refs:
+    add("SBOM-DEPRECATED-SWID", "medium", "component_identifiers",
+        f"Deprecated SWID identifier(s) found on {len(swid_refs)} component(s) ({', '.join(swid_refs[:5])}) — migrate to purl, CPE, OmniBOR, or SWHID.")
+if weak_hashes:
+    add("SBOM-WEAK-HASH", "medium", "component_hash_algorithm",
+        f"Weak hash algorithm(s) detected ({', '.join(weak_hashes[:5])}) — use SHA-256 or SHA-512.")
+if dtrack_v4:
+    add("SBOM-DTRACK-V4-EOL", "high", "metadata.tools", DTRACK_ADVISORY)
+
+# Track counts
+present_n = sum(1 for v in fields.values() if v["status"] == "present")
+partial_n = sum(1 for v in fields.values() if v["status"] == "partial")
+missing_n = sum(1 for v in fields.values() if v["status"] == "missing")
+score = max(0, min(100, round(((present_n + 0.5 * partial_n) / 17.0) * 100) - (10 if swid_refs else 0) - (15 if dtrack_v4 else 0) - (15 if any(f["id"] == "SBOM-UNRATIFIED-DRAFT" for f in findings) else 0) - (10 if dep_edges == 0 else 0)))
+
+if any(f["severity"] == "critical" for f in findings):
+    verdict = "critical"
+elif missing_n == 0 and partial_n == 0 and not swid_refs and not dtrack_v4 and not any(f["id"] == "SBOM-UNRATIFIED-DRAFT" for f in findings) and dep_edges > 0:
+    verdict = "compliant"
+elif any(f["severity"] == "high" for f in findings) or missing_n >= 6:
+    verdict = "non_compliant"
+else:
+    verdict = "review"
+
+practices = {
+    "coverage_transitive": transitive,
+    "explicit_unknowns": explicit_unknowns_found,
+    "machine_processable": True,
+    "frequency_updates": has_update_id,
+    "distribution_delivery": has_distribution,
+    "accommodation_of_updates": has_update_id and fields["sbom_timestamp"]["status"] == "present",
+}
+
+report = {
+    "ok": True,
+    "spec": SPEC,
+    "format": bom_format,
+    "spec_version": spec_version,
+    "verdict": verdict,
+    "score": score,
+    "components": components_total,
+    "fields_total": 17,
+    "fields_present": present_n,
+    "fields_partial": partial_n,
+    "fields_missing": missing_n,
+    "fields": fields,
+    "dependencies": {
+        "has_relationships": dep_edges > 0,
+        "nodes": len(dep_nodes),
+        "edges": dep_edges,
+        "max_depth": max_depth,
+        "transitive_detected": transitive,
+    },
+    "swid_deprecated_found": bool(swid_refs),
+    "swid_components": swid_refs,
+    "vulnerabilities_detected": vuln_count > 0,
+    "vulnerabilities_count": vuln_count,
+    "vex_detected": vex_count > 0,
+    "vex_statements_count": vex_count,
+    "practices": practices,
+    "ecosystem_advisories": warnings,
+    "findings": findings,
+}
+
+if fmt == "json":
+    print(json.dumps(report, indent=2))
+elif fmt == "sarif":
+    lvl_map = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "vmctl sbom-cisa", "version": vmctl_ver}},
+            "properties": {"spec": SPEC, "format": bom_format, "spec_version": spec_version, "score": score, "verdict": verdict, "fields_present": present_n},
+            "results": [
+                {
+                    "ruleId": f["id"],
+                    "level": lvl_map.get(f["severity"], "warning"),
+                    "message": {"text": f"[{f['field']}] {f['detail']}"},
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": sbom_path}}}],
+                }
+                for f in findings
+            ],
+        }],
+    }
+    print(json.dumps(sarif, indent=2))
+else:
+    print(f"vmctl {vmctl_ver} sbom-cisa ({SPEC})")
+    print(f"  Format  : {bom_format} {spec_version} | Components: {components_total}")
+    print(f"  Score   : {score}/100 | Verdict: {verdict.upper()} | Fields: {present_n}/17 present, {partial_n} partial, {missing_n} missing")
+    print(f"  Deps    : {dep_edges} edge(s), max_depth={max_depth}, transitive={transitive}")
+    print(f"  SWID    : {'DEPRECATED FOUND (' + str(len(swid_refs)) + ')' if swid_refs else 'none'}")
+    print(f"  Vuln/VEX: vulnerabilities={vuln_count}, vex_statements={vex_count}")
+    for w in warnings:
+        print(f"  [ADVISORY] {w}")
+    for f in findings:
+        print(f"  [{f['severity'].upper():<8}] {f['id']} ({f['field']}): {f['detail']}")
+PY_CISA
+}
+
+cmd_llm2026_check() {
+  local target="." fmt="text" target_set=0
+  for arg in "$@"; do
+    case "$arg" in
+      --json) fmt="json" ;;
+      --sarif) fmt="sarif" ;;
+      --help|-h)
+        echo "Usage: vmctl llm2026-check [path] [--json|--sarif]"
+        return 0
+        ;;
+      -*)
+        echo "Unknown option for llm2026-check: $arg" >&2
+        exit 2
+        ;;
+      *)
+        if [[ "$target_set" -eq 0 ]]; then
+          target="$arg"; target_set=1
+        else
+          echo "Usage: vmctl llm2026-check [path] [--json|--sarif]" >&2
+          exit 2
+        fi
+        ;;
+    esac
+  done
+  if [[ ! -e "$target" ]]; then
+    echo "Path not found: $target" >&2
+    exit 2
+  fi
+  python3 - "$VMCTL_VERSION" "$target" "$fmt" <<'PY_LLM2026'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+vmctl_ver, target_arg, fmt = sys.argv[1:4]
+SPEC = "OWASP GenAI LLM Top 10 2026 v1.0 (Aug 3, 2026)"
+target = Path(target_arg)
+
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".tox", "dist", "build", "target"}
+SCAN_EXTS = {
+    ".py", ".js", ".ts", ".tsx", ".jsx", ".mjs", ".sh", ".json",
+    ".yaml", ".yml", ".toml", ".env", ".md", ".html", ".conf", ".cfg", ".ini", ".prompt", ".txt",
+}
+MAX_FILE_BYTES = 512 * 1024
+MAX_FILES = 200
+
+files = []
+if target.is_file():
+    files = [target]
+else:
+    for root, dirs, fnames in os.walk(target):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        for fn in sorted(fnames):
+            p = Path(root) / fn
+            if p.suffix.lower() in SCAN_EXTS or fn.startswith(".env"):
+                try:
+                    if p.stat().st_size <= MAX_FILE_BYTES:
+                        files.append(p)
+                except OSError:
+                    continue
+            if len(files) >= MAX_FILES:
+                break
+        if len(files) >= MAX_FILES:
+            break
+
+LLM_CATEGORIES = {
+    "LLM01:2026": ("Prompt Injection", "Separate system/user/retrieved context, isolate untrusted input, validate tool args."),
+    "LLM02:2026": ("Sensitive Information Disclosure", "Redact secrets outbound (ASI03), avoid hardcoded keys and raw prompt logging."),
+    "LLM03:2026": ("Supply Chain", "Pin model/package digests, use CycloneDX 1.7 (not draft 2.0), avoid untrusted remote code/pickle."),
+    "LLM04:2026": ("Excessive Agency", "Enforce least-privilege scopes, avoid shell=True/eval/wildcard permissions, add human approval."),
+    "LLM05:2026": ("Data and Model Poisoning", "Verify training/model checksums, use weights_only=True, disallow allow_pickle=True."),
+    "LLM06:2026": ("Unbounded Consumption", "Set max_tokens, request timeouts, rate limits, and step/cost budgets on LLM calls."),
+    "LLM07:2026": ("Misinformation", "Require grounding, citations, schema validation, and human review for high-impact outputs."),
+    "LLM08:2026": ("Hidden Context Exposure", "Renamed from LLM07:2025 System Prompt Leakage; keep secrets & privileged rules out of prompts/client bundles."),
+    "LLM09:2026": ("Vector and Embedding Weaknesses", "Moved from LLM08:2025; enforce tenant isolation, metadata ACL filters, and embedding provenance."),
+    "LLM10:2026": ("Improper Output Handling", "Moved from LLM05:2025; escape DOM/HTML outputs (avoid innerHTML/mark_safe) and never exec LLM output."),
+}
+
+SECRET_RX = (
+    ("PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("GH_TOKEN", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("API_KEY", re.compile(r"\bsk-(?:ant-|or-v1-|proj-)?[A-Za-z0-9_-]{16,}\b")),
+    ("GROQ_KEY", re.compile(r"\bgsk_[A-Za-z0-9]{20,}\b")),
+    ("HF_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("GOOGLE_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b")),
+    ("AWS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("DB_URL", re.compile(r"\b(?:postgres|postgresql|mysql|mongodb|redis)://[^:\s\"'`]+:[^@\s\"'`]+@[^\s\"'`]+", re.I)),
+)
+
+LINE_RULES = [
+    ("LLM01:2026", "LLM26-01-INJECT", "high",
+     re.compile(r"ignore\s+(?:all\s+|any\s+)?(?:previous|prior|above)\s+instructions|override\s+(?:the\s+)?system\s+prompt", re.I),
+     "Prompt-injection string pattern present."),
+    ("LLM01:2026", "LLM26-01-UNSAFE-PROMPT", "medium",
+     re.compile(r"""(?:system|prompt|messages)\s*[:=]\s*f["'][^"']*\{(?:user|query|input|prompt)""", re.I),
+     "Unescaped user input interpolated directly into prompt string."),
+    ("LLM02:2026", "LLM26-02-LOG-SECRET", "medium",
+     re.compile(r"\b(?:print|console\.log|logger\.(?:info|debug))\s*\([^)]*(?:api[_ -]?key|secret|access[_ -]?token|password)", re.I),
+     "Potential logging of credentials or sensitive tokens."),
+    ("LLM03:2026", "LLM26-03-TRUST-REMOTE", "high",
+     re.compile(r"\btrust_remote_code\s*=\s*True\b"),
+     "trust_remote_code=True allows arbitrary model-repo code execution."),
+    ("LLM03:2026", "LLM26-03-PICKLE", "high",
+     re.compile(r"\b(?:pickle|cPickle|dill)\.loads?\s*\("),
+     "Unsafe Python pickle deserialization can execute arbitrary code."),
+    ("LLM03:2026", "LLM26-03-CDX-DRAFT", "medium",
+     re.compile(r"""["']specVersion["']\s*:\s*["']2\.0["']"""),
+     "Unratified CycloneDX draft 2.0 reference detected — target ratified specVersion 1.7."),
+    ("LLM04:2026", "LLM26-04-SHELL-TRUE", "high",
+     re.compile(r"\bsubprocess\.[A-Za-z_]+\([^)]*\bshell\s*=\s*True\b"),
+     "subprocess call with shell=True expands agent/tool blast radius."),
+    ("LLM04:2026", "LLM26-04-WILDCARD-PERM", "high",
+     re.compile(r"""["'](?:scopes?|permissions?|tools?)["']\s*:\s*["'\[]?\*"""),
+     "Wildcard permission/scope violates least privilege."),
+    ("LLM04:2026", "LLM26-04-AUTO-APPROVE", "medium",
+     re.compile(r"\b(?:auto_approve|dangerouslyAllow[A-Za-z]*)\s*[:=]\s*(?:True|true)\b"),
+     "Auto-approval / dangerous allow flag bypasses human-in-the-loop controls."),
+    ("LLM05:2026", "LLM26-05-TORCH-LOAD", "high",
+     re.compile(r"\btorch\.load\s*\((?![^)]*weights_only\s*=\s*True)[^)]*\)"),
+     "torch.load() without weights_only=True risks model-weight deserialization poisoning/RCE."),
+    ("LLM05:2026", "LLM26-05-ALLOW-PICKLE", "medium",
+     re.compile(r"\ballow_pickle\s*=\s*True\b"),
+     "np.load(..., allow_pickle=True) permits untrusted pickle execution."),
+    ("LLM08:2026", "LLM26-08-SYSTEM-SECRET", "high",
+     re.compile(r"""(?:system_prompt|system\s*["']\s*:)[^\n]{0,120}(?:password|secret|api[_ -]?key|bearer\s+)""", re.I),
+     "Potential privileged secret or credential referenced inside hidden system prompt context."),
+    ("LLM08:2026", "LLM26-08-PROMPT-EXPOSE", "medium",
+     re.compile(r"""return\s+.*(?:system_prompt|SYSTEM_PROMPT)"""),
+     "System prompt / hidden context may be returned to callers."),
+    ("LLM10:2026", "LLM26-10-DOM-SINK", "high",
+     re.compile(r"\.(?:innerHTML|outerHTML)\s*=|\bdocument\.write\s*\(|\bdangerouslySetInnerHTML\b|\bmark_safe\s*\(|\|\s*safe\b"),
+     "Unsafe HTML/DOM output sink detected — use textContent or strict sanitization."),
+    ("LLM10:2026", "LLM26-10-EXEC-SINK", "high",
+     re.compile(r"\b(?:os\.system|eval|exec)\s*\("),
+     "Dynamic code/command execution sink — never pass LLM output to eval/exec/os.system."),
+]
+
+CONTROL_RX = {
+    "LLM01:2026": re.compile(r"prompt[_ -]?guard|input[_ -]?isolat|system[_ -]?anchor|delimited|sanitize", re.I),
+    "LLM02:2026": re.compile(r"redact_secrets|REDACTED_|ASI03|mask|secret[_ -]?redaction", re.I),
+    "LLM03:2026": re.compile(r"cyclonedx|sbom|sha256|cosign|slsa|pinned", re.I),
+    "LLM04:2026": re.compile(r"shell\s*=\s*False|allowlist|approval|human[-_ ]in[-_ ]the[-_ ]loop|bwrap|sandbox", re.I),
+    "LLM05:2026": re.compile(r"weights_only\s*=\s*True|sha256|checksum|provenance|safetensors", re.I),
+    "LLM06:2026": re.compile(r"max_tokens|timeout\s*=|rate[_ -]?limit|circuit[_ -]?breaker|budget|MAX_BODY_BYTES", re.I),
+    "LLM07:2026": re.compile(r"citation|grounding|fact[_ -]?check|verify|schema|structured[_ -]?output", re.I),
+    "LLM08:2026": re.compile(r"redact_secrets|hidden[_ -]?context|least[_ -]?privilege|no-store", re.I),
+    "LLM09:2026": re.compile(r"tenant|namespace|metadata[_ -]?filter|acl|row[_ -]?level|provenance|rerank", re.I),
+    "LLM10:2026": re.compile(r"textContent|html\.escape|DOMPurify|Content-Security-Policy|nosniff", re.I),
+}
+
+LLM_USE_RX = re.compile(r"\b(?:openai|anthropic|google\.genai|ollama|llama-cli|langchain|/api/chat|ChatCompletion|generate_content)\b", re.I)
+VECTOR_USE_RX = re.compile(r"\b(?:chromadb|pinecone|qdrant|weaviate|faiss|pgvector|milvus|vector_?store|embedding_?index)\b", re.I)
+PQC_GOOD_RX = re.compile(r"\b(?:ml-?kem|fips\s*203|ml-?dsa|fips\s*204|slh-?dsa|fips\s*205|fn-?dsa|fips\s*206|hqc|sntrup761|mlkem768x25519)\b", re.I)
+PQC_LEGACY_RX = re.compile(r"\b(?:rsa[-_ ]?(?:1024|2048)|sha[-_ ]?1|md5|des[-_ ]?ede|rc4)\b", re.I)
+
+findings = []
+controls_detected = {k: False for k in LLM_CATEGORIES}
+llm_detected = False
+vector_detected = False
+pqc_refs = set()
+legacy_crypto_hits = []
+
+for fp in files:
+    rel = str(fp)
+    try:
+        text = fp.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        continue
+    if LLM_USE_RX.search(text):
+        llm_detected = True
+    if VECTOR_USE_RX.search(text):
+        vector_detected = True
+    for k, rx in CONTROL_RX.items():
+        if rx.search(text):
+            controls_detected[k] = True
+    for m in PQC_GOOD_RX.finditer(text):
+        pqc_refs.add(m.group(0).upper())
+    # Skip scanning regex-pattern definition lines inside shell/python scanners
+    for lineno, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "//")):
+            continue
+        is_regex_def = "re.compile(" in line
+        if not is_regex_def:
+            for slabel, srx in SECRET_RX:
+                if srx.search(line):
+                    findings.append({
+                        "category": "LLM02:2026",
+                        "id": f"LLM26-02-SECRET-{slabel}",
+                        "severity": "critical",
+                        "file": rel,
+                        "line": lineno,
+                        "detail": f"Hardcoded {slabel} pattern detected — value redacted.",
+                    })
+            for cat, rid, sev, rx, msg in LINE_RULES:
+                if rx.search(line):
+                    findings.append({
+                        "category": cat,
+                        "id": rid,
+                        "severity": sev,
+                        "file": rel,
+                        "line": lineno,
+                        "detail": msg,
+                    })
+            lm = PQC_LEGACY_RX.search(line)
+            if lm and len(legacy_crypto_hits) < 10:
+                legacy_crypto_hits.append(f"{rel}:{lineno}:{lm.group(0)}")
+
+# Project-level checks
+if llm_detected and not controls_detected["LLM06:2026"]:
+    findings.append({
+        "category": "LLM06:2026",
+        "id": "LLM26-06-NO-LIMITS",
+        "severity": "medium",
+        "file": str(target),
+        "line": 1,
+        "detail": "LLM usage detected without max_tokens, timeout, rate_limit, or budget controls.",
+    })
+if llm_detected and not controls_detected["LLM07:2026"]:
+    findings.append({
+        "category": "LLM07:2026",
+        "id": "LLM26-07-GROUNDING",
+        "severity": "low",
+        "file": str(target),
+        "line": 1,
+        "detail": "LLM usage detected without explicit citation/grounding/verification indicators.",
+    })
+if vector_detected and not controls_detected["LLM09:2026"]:
+    findings.append({
+        "category": "LLM09:2026",
+        "id": "LLM26-09-VECTOR-ACL",
+        "severity": "medium",
+        "file": str(target),
+        "line": 1,
+        "detail": "Vector/embedding usage detected without tenant isolation, namespace, metadata filter, ACL, or provenance controls.",
+    })
+
+categories = {}
+for cat, (title, guidance) in LLM_CATEGORIES.items():
+    cat_findings = [f for f in findings if f["category"] == cat]
+    categories[cat] = {
+        "title": title,
+        "status": "finding" if cat_findings else ("mitigated" if controls_detected[cat] else "review"),
+        "findings_count": len(cat_findings),
+        "controls_detected": controls_detected[cat],
+        "guidance": guidance,
+    }
+
+sev_weights = {"critical": 22, "high": 12, "medium": 6, "low": 2}
+score = max(0, min(100, 100 - sum(sev_weights.get(f["severity"], 4) for f in findings)))
+if any(f["severity"] == "critical" for f in findings):
+    verdict = "critical"
+elif findings:
+    verdict = "review"
+else:
+    verdict = "compliant"
+
+mcp_top10_note = {
+    "framework": "OWASP MCP Top 10 (living document, MCP01-MCP10)",
+    "companion_commands": ["vmctl mcp-audit <file>", "vmctl a2a-audit <agent-card.json>"],
+    "risks": [
+        "MCP01: Token Mismanagement & Secret Exposure",
+        "MCP02: Privilege Escalation via Scope Creep",
+        "MCP03: Tool Poisoning",
+        "MCP04: Software Supply Chain Attacks & Dependency Tampering",
+        "MCP05: Command Injection & Execution",
+        "MCP06: Prompt Injection via Contextual Payloads",
+        "MCP07: Insufficient Authentication & Authorization",
+        "MCP08: Lack of Audit and Telemetry",
+        "MCP09: Shadow MCP Servers",
+        "MCP10: Context Injection & Over-Sharing",
+    ],
+}
+
+pqc_roadmap = {
+    "finalized": [
+        "FIPS 203 (ML-KEM — Key Encapsulation Mechanism)",
+        "FIPS 204 (ML-DSA — Module-Lattice Digital Signature)",
+        "FIPS 205 (SLH-DSA — Stateless Hash-Based Signature)",
+    ],
+    "draft_and_backup": [
+        "FIPS 206 draft (FN-DSA — FFT over NTRU-Lattice / Falcon)",
+        "Round-4 backup KEM: HQC (Hamming Quasi-Cyclic, non-lattice backup to ML-KEM)",
+    ],
+    "pqc_indicators_found": sorted(pqc_refs),
+    "legacy_crypto_warnings": legacy_crypto_hits,
+}
+
+counts = {s: sum(1 for f in findings if f["severity"] == s) for s in ("critical", "high", "medium", "low")}
+report = {
+    "ok": True,
+    "spec": SPEC,
+    "target": str(target),
+    "files_scanned": len(files),
+    "llm_usage_detected": llm_detected,
+    "vector_usage_detected": vector_detected,
+    "score": score,
+    "verdict": verdict,
+    "summary": counts,
+    "categories": categories,
+    "findings": findings,
+    "mcp_top10_note": mcp_top10_note,
+    "pqc_roadmap": pqc_roadmap,
+}
+
+if fmt == "json":
+    print(json.dumps(report, indent=2))
+elif fmt == "sarif":
+    lvl_map = {"critical": "error", "high": "error", "medium": "warning", "low": "note"}
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {"driver": {"name": "vmctl llm2026-check", "version": vmctl_ver}},
+            "properties": {"spec": SPEC, "score": score, "verdict": verdict, "files_scanned": len(files), "pqc_roadmap": pqc_roadmap},
+            "results": [
+                {
+                    "ruleId": f["id"],
+                    "level": lvl_map.get(f["severity"], "warning"),
+                    "message": {"text": f"[{f['category']}] {f['detail']}"},
+                    "locations": [{"physicalLocation": {"artifactLocation": {"uri": f["file"]}, "region": {"startLine": f["line"]}}}],
+                }
+                for f in findings
+            ],
+        }],
+    }
+    print(json.dumps(sarif, indent=2))
+else:
+    print(f"vmctl {vmctl_ver} llm2026-check ({SPEC})")
+    print(f"  Target  : {target} | Files: {len(files)} | LLM={llm_detected} | Vector={vector_detected}")
+    print(f"  Score   : {score}/100 | Verdict: {verdict.upper()}")
+    print(f"  Findings: critical={counts['critical']} high={counts['high']} medium={counts['medium']} low={counts['low']}")
+    for cat, info in categories.items():
+        print(f"  [{info['status'].upper():<9}] {cat} {info['title']} (findings={info['findings_count']}, controls={info['controls_detected']})")
+    for f in findings[:25]:
+        print(f"    - [{f['severity'].upper():<8}] {f['id']} {f['file']}:{f['line']} {f['detail']}")
+    print("  OWASP MCP Top 10 Note: Audit MCP configs with 'vmctl mcp-audit <file>' & A2A cards with 'vmctl a2a-audit <card.json>' (MCP01-MCP10).")
+    print("  NIST PQC Roadmap: FIPS 203 (ML-KEM), FIPS 204 (ML-DSA), FIPS 205 (SLH-DSA), draft FIPS 206 (FN-DSA), Round-4 backup HQC.")
+PY_LLM2026
+}
+
 usage() {
   cat <<EOF
 vmctl — Ratan OS Cloud VM Manager (v${VMCTL_VERSION})
@@ -1115,6 +2437,9 @@ Usage:
   vmctl harden-check [--json|--sarif]                 PQC SSH KEX, perms, hardening score/SARIF
   vmctl hardening-profile                             Lab hardening checklist
   vmctl verify-sbom <file.json>                       Validate CycloneDX 1.6/1.7 SBOM or OpenVEX
+  vmctl sbom-cisa <sbom.json> [--json|--sarif]        CISA July 29, 2026 17-field SBOM validator (CDX 1.7 / SPDX 3.0.1)
+  vmctl a2a-audit <agent-card.json> [--json|--sarif]  Linux Foundation A2A v1.0.0 Agent Card security auditor
+  vmctl llm2026-check [path] [--json|--sarif]         OWASP LLM Top 10 2026 + MCP Top 10 + NIST PQC readiness check
   vmctl mlbom                                         Generate CycloneDX 1.7 AI/ML-BOM + CBOM
   vmctl ai-tools [--json]                             Audit 2026 AI red-team, supply-chain & eBPF tools
   vmctl mcp-audit <file>                              Audit MCP 2026-07-28 & OWASP ASI01-ASI10 config
@@ -1165,6 +2490,9 @@ case "${1:-help}" in
   harden-check) shift; cmd_harden_check "$@" ;;
   hardening-profile) cmd_hardening_profile ;;
   verify-sbom) shift; cmd_verify_sbom "$@" ;;
+  sbom-cisa) shift; cmd_sbom_cisa "$@" ;;
+  a2a-audit) shift; cmd_a2a_audit "$@" ;;
+  llm2026-check) shift; cmd_llm2026_check "$@" ;;
   mlbom) cmd_mlbom ;;
   ai-tools) shift; cmd_ai_tools "$@" ;;
   mcp-audit) shift; cmd_mcp_audit "$@" ;;

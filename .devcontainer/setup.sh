@@ -21,7 +21,7 @@ if [[ "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1; then
 fi
 
 if [[ "$START_ONLY" -eq 0 ]]; then
-  echo "🚀 Ratan OS Cloud VM Setup v2.9.0 (2026 AI-Native + bwrap Sandbox + Command Center + Hardened Loopback)"
+  echo "🚀 Ratan OS Cloud VM Setup v3.0.0 (Late-2026 Standards + AI-Native + bwrap Sandbox + Hardened Loopback)"
   $SUDO apt-get update -qq
   $SUDO apt-get install -y -qq --no-install-recommends \
     qemu-system-x86 qemu-utils websockify novnc bubblewrap curl jq tmux ripgrep shellcheck openssl nmap python3 python3-venv ca-certificates
